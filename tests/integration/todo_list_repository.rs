@@ -12,7 +12,7 @@ use rust_service_template::todo_list::repository;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::support::{Test, TestDb, tests};
+use crate::support::{Test, TestContext, tests};
 
 pub fn tests() -> Vec<Test> {
     tests![
@@ -45,8 +45,8 @@ pub async fn insert_list(pool: &PgPool, name: &str) -> TodoList {
     repository::upsert(&mut conn, &list).await.expect("insert list")
 }
 
-async fn upsert_inserts_then_updates(db: TestDb) {
-    let mut conn = db.pool.acquire().await.expect("connection");
+async fn upsert_inserts_then_updates(cx: TestContext) {
+    let mut conn = cx.pool.acquire().await.expect("connection");
     let new = TodoListForSave {
         id: Uuid::new_v4(),
         name: "Shopping".to_owned(),
@@ -75,17 +75,17 @@ async fn upsert_inserts_then_updates(db: TestDb) {
     assert_eq!(updated.created_by_user_id, "user-1");
 }
 
-async fn get_unknown_id_is_not_found(db: TestDb) {
-    let mut conn = db.pool.acquire().await.expect("connection");
+async fn get_unknown_id_is_not_found(cx: TestContext) {
+    let mut conn = cx.pool.acquire().await.expect("connection");
     let error = repository::get(&mut conn, Uuid::new_v4())
         .await
         .expect_err("no such list");
     assert!(matches!(error, RepositoryError::NotFound), "{error:?}");
 }
 
-async fn delete_removes_the_list_and_its_todos(db: TestDb) {
-    let list = insert_list(&db.pool, "Chores").await;
-    let mut conn = db.pool.acquire().await.expect("connection");
+async fn delete_removes_the_list_and_its_todos(cx: TestContext) {
+    let list = insert_list(&cx.pool, "Chores").await;
+    let mut conn = cx.pool.acquire().await.expect("connection");
     let todo = TodoForSave {
         id: Uuid::new_v4(),
         name: "Sweep".to_owned(),
@@ -106,21 +106,21 @@ async fn delete_removes_the_list_and_its_todos(db: TestDb) {
     ));
 }
 
-async fn delete_unknown_id_is_not_found(db: TestDb) {
-    let mut conn = db.pool.acquire().await.expect("connection");
+async fn delete_unknown_id_is_not_found(cx: TestContext) {
+    let mut conn = cx.pool.acquire().await.expect("connection");
     assert!(matches!(
         repository::delete(&mut conn, Uuid::new_v4()).await,
         Err(RepositoryError::NotFound)
     ));
 }
 
-async fn list_by_ids_pages_oldest_first(db: TestDb) {
-    let first = insert_list(&db.pool, "first").await;
-    let second = insert_list(&db.pool, "second").await;
-    let third = insert_list(&db.pool, "third").await;
-    let unlisted = insert_list(&db.pool, "not requested").await;
+async fn list_by_ids_pages_oldest_first(cx: TestContext) {
+    let first = insert_list(&cx.pool, "first").await;
+    let second = insert_list(&cx.pool, "second").await;
+    let third = insert_list(&cx.pool, "third").await;
+    let unlisted = insert_list(&cx.pool, "not requested").await;
     let ids = [third.id, first.id, second.id];
-    let mut conn = db.pool.acquire().await.expect("connection");
+    let mut conn = cx.pool.acquire().await.expect("connection");
 
     let page_one = repository::list_by_ids(&mut conn, &ids, page(1, 2))
         .await
@@ -142,9 +142,9 @@ async fn list_by_ids_pages_oldest_first(db: TestDb) {
     assert!(!page_one.data.iter().chain(&page_two.data).any(|l| l.id == unlisted.id));
 }
 
-async fn list_by_ids_with_no_ids_is_empty(db: TestDb) {
-    insert_list(&db.pool, "exists").await;
-    let mut conn = db.pool.acquire().await.expect("connection");
+async fn list_by_ids_with_no_ids_is_empty(cx: TestContext) {
+    insert_list(&cx.pool, "exists").await;
+    let mut conn = cx.pool.acquire().await.expect("connection");
     let empty = repository::list_by_ids(&mut conn, &[], page(1, 20))
         .await
         .expect("list");
@@ -152,17 +152,17 @@ async fn list_by_ids_with_no_ids_is_empty(db: TestDb) {
     assert_eq!(empty.total_rows, 0);
 }
 
-async fn read_snapshot_hides_concurrent_writes(db: TestDb) {
-    let existing = insert_list(&db.pool, "existing").await;
+async fn read_snapshot_hides_concurrent_writes(cx: TestContext) {
+    let existing = insert_list(&cx.pool, "existing").await;
     let later_id = Uuid::new_v4();
     let ids = [existing.id, later_id];
 
-    let mut snapshot = begin_read_snapshot(&db.pool).await.expect("begin");
+    let mut snapshot = begin_read_snapshot(&cx.pool).await.expect("begin");
     let before = repository::list_by_ids(&mut snapshot, &ids, page(1, 20))
         .await
         .expect("list");
     // Committed by another connection between the two listings.
-    let mut other = db.pool.acquire().await.expect("connection");
+    let mut other = cx.pool.acquire().await.expect("connection");
     let later = TodoListForSave {
         id: later_id,
         name: "later".to_owned(),
@@ -179,14 +179,14 @@ async fn read_snapshot_hides_concurrent_writes(db: TestDb) {
     assert_eq!(after.data.len(), 1);
 }
 
-async fn get_for_update_times_out_on_a_locked_row(db: TestDb) {
-    let list = insert_list(&db.pool, "contended").await;
-    let mut holder = db.pool.begin().await.expect("begin");
+async fn get_for_update_times_out_on_a_locked_row(cx: TestContext) {
+    let list = insert_list(&cx.pool, "contended").await;
+    let mut holder = cx.pool.begin().await.expect("begin");
     repository::get_for_update(&mut holder, list.id)
         .await
         .expect("first lock");
 
-    let mut waiter = db.pool.begin().await.expect("begin");
+    let mut waiter = cx.pool.begin().await.expect("begin");
     let error = repository::get_for_update(&mut waiter, list.id)
         .await
         .expect_err("lock held elsewhere");

@@ -17,6 +17,8 @@ This template has Kotlin and Go siblings that serve the same API on the same sch
   response types, one trait per tag, and an axum router that validates requests against the spec.
 - **Database:** PostgreSQL through [sqlx](https://github.com/launchbadge/sqlx), with every query checked against the
   schema at compile time.
+- **Authorization:** relationship-based, with [OpenFGA](https://openfga.dev) over gRPC
+  ([openfga-client](https://github.com/vakamo-labs/openfga-client)).
 - **Migrations:** [dbmate](https://github.com/amacneil/dbmate), shipped as a migrations image (`db/Dockerfile`).
 - **Logging:** `tracing` with JSON output.
 - **Tests:** unit tests next to the code; integration tests against real containers with
@@ -29,8 +31,9 @@ This template has Kotlin and Go siblings that serve the same API on the same sch
 api/                  todo-api crate: code generated from the spec (never edit api/src/generated/)
   openapi/todo.yaml   the bundled spec, built from contracts/
 src/                  the service
-  core/               shared building blocks: connection pool, paging, repository errors
-  todo_list/, todo/   feature modules: domain types and repositories
+  core/               shared building blocks: connection pool, paging, repository and service errors,
+                      validation, authorization
+  todo_list/, todo/   feature modules: domain types, repositories and services
 .sqlx/                cached query metadata the sqlx macros check against (generated; commit it)
 tests/integration/    integration tests (Docker)
 contracts/            OpenAPI source (multi-file)
@@ -52,6 +55,9 @@ Environment variables; unset ones take the defaults.
 | `DATABASE_USER` | `todo` | Database role |
 | `DATABASE_PASSWORD` | `todo` | Its password (never logged) |
 | `DATABASE_POOLSIZE` | `10` | Maximum pool connections |
+| `OPENFGA_APIURL` | `http://localhost:8081` | OpenFGA's gRPC endpoint |
+| `OPENFGA_STORENAME` | `todo` | The store to use when `OPENFGA_STOREID` is unset |
+| `OPENFGA_STOREID` | unset | The store to use; set it in any shared environment |
 | `LOG_LEVEL` | `INFO` | Minimum log level, or a `tracing` filter such as `info,tower_http=debug` |
 
 ## Running Locally
@@ -61,7 +67,12 @@ make run              # the service alone
 docker compose up     # the service plus Postgres, Valkey, OpenFGA, migrations and FGA provisioning
 ```
 
-The service listens on `http://localhost:8080`; the API is under `/api/v1`.
+The service listens on `http://localhost:8080`; the API is under `/api/v1`. Compose publishes Postgres on 5432 and
+OpenFGA's gRPC API on 8081.
+
+Store names aren't unique in OpenFGA. Without `OPENFGA_STOREID`, the service looks the store up by name and fails to
+start if no store, or more than one, has that name. Provisioning (`fga/provision`) creates exactly one `todo` store, so
+the name works locally; set the id anywhere else.
 
 ## Build & Test Commands
 
@@ -145,17 +156,66 @@ module of async functions, one per query:
   real parent list, whatever list id the URL names, so this match is what stops acting on a permitted todo through
   another list.
 
+## Services
+
+Each feature module has a `service` with one method per operation, called on behalf of a user (`TodoListService`,
+`TodoService`). A service validates its input, checks permissions, and runs the repository calls in a transaction:
+
+- **Checks come before the transaction.** A pooled database connection is never held across an OpenFGA call.
+- **Tuple writes come inside it.** Creating a list writes its `owner` tuple, and creating a todo its `parent_list`
+  tuple, before the transaction commits. If the write fails, the row is rolled back: nothing is saved that nobody can
+  reach. Deletes remove the tuples the same way.
+- **Errors are one enum per module** (`TodoListError`, `TodoError`): `NotFound` (the resource doesn't exist, or the
+  user has no access to it), `Forbidden` (the user can read it but lacks the permission), `Invalid` (with every failed
+  field rule) and `Unexpected` (the database or OpenFGA failed). `TodoError` also has `ListNotFound`, for operations on
+  a list's todos.
+- **Validation** (`core::validation`) is a small rule-based validator. Rules shared across modules, such as
+  `item_name()`, live there; a module's own rules sit next to its input types. The generated router already rejects
+  requests that break the spec; these checks guard the service itself.
+
+## Authorization
+
+Access control is relationship-based (ReBAC), with OpenFGA. The model is `fga/authorization-model.fga`, the source of
+truth:
+
+- A user is an `owner`, `editor` or `viewer` of a todo list, which gives them `can_read`, `can_write` and `can_delete`
+  on it (owner: all three; editor: read and write; viewer: read).
+- A todo has no relations of its own. Its `parent_list` tuple points at its list, and it inherits the list's
+  permissions. Sharing a single todo would be a model change: give `type todo` its own relations and union them with
+  the inherited ones. Services check a specific resource and write tuples generically, so their code wouldn't change.
+
+`core::authorization::AuthorizationService` is the interface the services use; `OpenFgaAuthorizationService`
+implements it.
+
+- **`check`** tells "no access at all" from "can see it, can't do this": after a denied permission it checks
+  `can_read`, and returns `NotFound` (reported as 404, so the resource's existence isn't revealed) or `Forbidden`
+  (403).
+- **`list_resource_ids`** returns everything a user can read, including what others shared with them; the listing
+  endpoints query the database for those ids. It uses OpenFGA's `ListObjects`, which caps its result (1000 objects by
+  default). That suits this template, not a service where a user can reach many resources: there, keep a "who can see
+  what" table in the database, synced from OpenFGA's change feed, and join it into the listing query.
+- **`delete_all_tuples_for`** removes every tuple a deleted resource takes part in, since OpenFGA has no cascading
+  delete. It reads them, then deletes in chunks of 100 (OpenFGA's limit per write): first the todos' links to the
+  list, then the relations on the list, so a partial failure never removes the caller's own grant first and the
+  delete can be retried. Postgres and OpenFGA are separate systems: if cleanup fails before any chunk is deleted, the
+  row delete rolls back; if it fails partway, the list is gone but some tuples remain until the delete is retried.
+
+The store and its latest model are resolved once at startup. Provisioning a new model version takes effect at the next
+start.
+
 ## Testing
 
 - **Unit tests** sit next to the code and need nothing external (`make test`).
 - **Integration tests** (`tests/integration/`, `make test-integration`) need Docker. They use their own runner
-  (`harness = false`, with libtest-mimic), because they share containers: `main` starts Postgres once, creates the
-  `todo` role, and migrates a template database with the migrations image (built from `db/`). Each test then gets its
-  own database cloned from the template, so tests run in parallel and never see each other's rows. When the run ends,
-  the containers are removed. Filtering and output work as with `cargo test`.
+  (`harness = false`, with libtest-mimic), because they share containers. `main` starts Postgres and OpenFGA once. It
+  migrates a template database with the migrations image (built from `db/`), and provisions OpenFGA with the
+  provisioning image (built from `fga/provision/`). Each test then gets its own database cloned from the template, so
+  tests run in parallel and never see each other's rows. They share the OpenFGA store, so they use fresh ids and users.
+  When the run ends, the containers are removed. Filtering and output work as with `cargo test`.
 
-To add an integration test, write an `async fn name(db: TestDb)` in a module under `tests/integration/` and list it in
-that module's `tests![...]`.
+To add an integration test, write an `async fn name(cx: TestContext)` in a module under `tests/integration/` and list it
+in that module's `tests![...]`. `TestContext` has the test's `pool`, the `authorization` service, and constructors for
+the services.
 
 ## Container
 
