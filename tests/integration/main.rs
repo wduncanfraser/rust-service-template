@@ -6,9 +6,13 @@
 //! parallel, then removes them. Filtering and output work like `cargo test`.
 //!
 //! Each test gets its own database, cloned from a migrated template, so tests don't share rows. They share one
-//! OpenFGA store, so they use fresh ids and users.
+//! OpenFGA store and one Valkey, so they use fresh ids and users.
 
+mod authn_api;
+mod http_support;
 mod support;
+mod todo_api;
+mod todo_list_api;
 mod todo_list_repository;
 mod todo_list_service;
 mod todo_repository;
@@ -22,6 +26,9 @@ use support::{Test, TestEnv};
 
 fn all_tests() -> Vec<Test> {
     [
+        authn_api::tests(),
+        todo_api::tests(),
+        todo_list_api::tests(),
         todo_list_repository::tests(),
         todo_list_service::tests(),
         todo_repository::tests(),

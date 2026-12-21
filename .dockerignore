@@ -8,3 +8,4 @@
 !src/
 !api/Cargo.toml
 !api/src/
+!api/openapi/todo.yaml

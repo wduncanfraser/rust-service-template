@@ -1,5 +1,6 @@
 pub mod authorization;
 pub mod database;
+pub mod error;
 pub mod page;
 pub mod repository;
 pub mod service;

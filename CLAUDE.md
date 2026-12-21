@@ -47,14 +47,20 @@ Cargo workspace:
 - **Root crate (`rust-service-template`):** `src/lib.rs` (library, so integration tests can build the app) and
   `src/main.rs` (binary: config, logging, serve, graceful shutdown).
   - `config.rs`: environment variables with defaults; `Config::from_lookup` for tests.
-  - `app.rs`: the router; API routes are nested under `API_BASE_PATH` (`/api/v1`).
-  - `api.rs`: the `NotImplemented` placeholder for every operation, to be replaced by feature modules.
+  - `app.rs`: `AppState::connect` (startup wiring) and `router` (routes and middleware); API routes are nested
+    under `API_BASE_PATH` (`/api/v1`).
+  - `http/`: `problem` (`Problem`, shared `types`/`messages`, `parse_id`), `handler` (`respond!`, `user()`),
+    `middleware` (request id, access log, panic response), `contract` (rewrites the generated router's
+    rejections), `page` (`page_request`, `pagination`), `swagger`.
+  - `authn/`: `UserSession`, `Signer` (cookie HMAC), `SessionStore` (Valkey), `DiscordProvider`, `Authenticator`
+    (`/login`, `/callback`, `/logout`, `/sessions`) and `require_session`.
   - `core/`: `database` (pool, `begin_read_snapshot`), `page` (`PageRequest`, `Page<T>`), `repository`
     (`RepositoryError`/`RepositoryResult`, `expect_one`, `set_local_lock_timeout`), `service` (`Unexpected`),
     `validation` (`Validator`, rules such as `item_name()`), `authorization` (`AuthorizationService`,
     `OpenFgaAuthorizationService`).
   - `todo_list/`, `todo/`: feature modules, each with `domain` (stored type, `...ForSave`, `...ForCreate`,
-    `...ForUpdate` with `validate()`), `repository` and `service`.
+    `...ForUpdate` with `validate()`), `repository`, `service` and `api` (the generated trait implementation:
+    contract ↔ domain mapping, service errors → `Problem`).
 
 ### Code generation
 
@@ -63,8 +69,8 @@ spec to `target/codegen/` with the `ProblemDetails` schema renamed to `ApiProble
 `ProblemDetails` shadows it: openapi-to-rust#140), generates, and runs `cargo fmt -p todo-api`. CI regenerates and
 fails on any diff. When the generator's `REQUIRED_DEPS.toml` changes, update `api/Cargo.toml` to match.
 
-Generated trait methods get only parsed parameters, not the request: per-request context such as the authenticated
-user must come from middleware (planned: a `tokio::task_local!`).
+Generated trait methods get only parsed parameters, not the request: per-request context comes from middleware
+through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::current_request_id()`).
 
 ### Data layer (sqlx)
 
@@ -102,14 +108,38 @@ user must come from middleware (planned: a `tokio::task_local!`).
 - `OpenFgaAuthorizationService::connect` resolves the store (by `OPENFGA_STOREID`, else by unique name) and pins the
   latest model at startup. The client is gRPC: compose publishes OpenFGA's gRPC port (8081).
 
+### HTTP edge
+
+- Middleware, outermost first: request id → `CatchPanicLayer` (500 problem) → access log → CORS → routes. Under
+  `/api/v1`: `require_session` (302 to `/login`) → `contract::rewrite_rejections` → generated router → the feature modules' handlers.
+- The generated traits follow the spec's tags, and Rust can't split one trait's `impl` across modules.
+  `todo_list::api::TodoListsHandler` implements `TodoListsApi`, which includes the operations on a list's todos (tag
+  `todo-lists`); those are one-line calls into `todo::api` (`create_in_list`, ...), which holds the todo logic.
+  `todo::api::TodosHandler` implements `TodosApi`. A new feature adds its own `api.rs`; a new operation under an
+  existing tag goes in that tag's handler, delegating to the module that owns it.
+- Every error response is a `Problem`; it converts into any generated response enum's `Default(status, ApiProblem)`
+  variant (`problem_into_response!` in `http/problem.rs`; add new response enums there). Handlers use the `respond!`
+  macro so `?` works on `Result<_, Problem>`. `instance` comes from the request id.
+- Service error → problem: `NotFound`/`ListNotFound` → 404 (`todo_list_not_found`/`todo_not_found` details),
+  `Forbidden` → 403, `Invalid` → 422 with `errors`, `Unexpected` → 500 (`Problem::unexpected` logs the error chain).
+  A malformed path id is a 404 (`parse_id`), not a 400.
+- The generated router's rejections (types under `https://openapi-to-rust.dev/problems/`) are rewritten to
+  `bad-request` problems with `errors` keyed by field; its 422 for schema violations becomes 400, keeping 422 for
+  service rules.
+- Session layout in Valkey (`session:<id>`, sorted set `user:<user-id>:sessions` scored by expiry ms) and the cookie
+  format (`<id>/<hex HMAC-SHA256(id)>`) are shared with the sibling templates: don't change them casually.
+- Discord endpoints are `DiscordEndpoints` so tests can point them at a stand-in.
+
 ### Testing
 
 - Unit tests: `#[cfg(test)]` modules next to the code.
-- Integration tests: `tests/integration/`, one binary with `harness = false` (libtest-mimic). `main` starts Postgres
-  and OpenFGA once (`support::TestEnv`), migrates the `todo_template` database with the migrations image, provisions
-  OpenFGA with the `fga/provision` image, and gives each test a `TestContext` (`pool` for a fresh database clone,
-  connected as `todo`; `authorization`; `todo_lists()`/`todos()` service constructors). Tests run in parallel and share
-  the OpenFGA store: use `support::user()` and fresh ids. Register a test by adding the `async fn name(cx: TestContext)`
+- Integration tests: `tests/integration/`, one binary with `harness = false` (libtest-mimic). `main` starts Postgres,
+  OpenFGA and Valkey once (`support::TestEnv`), migrates the `todo_template` database with the migrations image,
+  provisions OpenFGA with the `fga/provision` image, serves a Discord stand-in (`http_support::start_discord`), and
+  gives each test a `TestContext` (`pool` for a fresh database clone, connected as `todo`; `authorization`;
+  `todo_lists()`/`todos()` service constructors; `app()`, `anonymous()` and `signed_in(user)` for HTTP tests through
+  the whole router, in process). Tests run in parallel and share the OpenFGA store and Valkey: use `support::user()`
+  and fresh ids. `TestResponse::assert_problem(status, kind)` checks a Problem Details response. Register a test by adding the `async fn name(cx: TestContext)`
   to its module's `tests![...]`. Image tags in `support.rs` must match `compose.yaml`
   (`scripts/check-image-pins.sh`).
 
