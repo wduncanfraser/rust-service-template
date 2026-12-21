@@ -1,0 +1,9 @@
+//! The HTTP edge shared by every route: Problem Details errors, request ids, access logging, the rewrite of
+//! the generated router's rejections, paging parameters and Swagger UI.
+
+pub mod contract;
+pub mod handler;
+pub mod middleware;
+pub mod page;
+pub mod problem;
+pub mod swagger;

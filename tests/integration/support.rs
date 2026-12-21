@@ -5,9 +5,14 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use rust_service_template::config;
+use redis::aio::ConnectionManager;
+use rust_service_template::app::{self, AppState};
+use rust_service_template::authn::{Authenticator, DiscordEndpoints, DiscordProvider, SessionStore};
+use rust_service_template::config::{self, Config};
 use rust_service_template::core::authorization::{AuthorizationService, OpenFgaAuthorizationService};
+use rust_service_template::todo::api::TodosHandler;
 use rust_service_template::todo::service::TodoService;
+use rust_service_template::todo_list::api::TodoListsHandler;
 use rust_service_template::todo_list::service::TodoListService;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -22,6 +27,8 @@ use uuid::Uuid;
 /// Same tags as compose.yaml (scripts/check-image-pins.sh keeps them in step).
 const POSTGRES_IMAGE: &str = "postgres:18-alpine";
 const OPENFGA_IMAGE: &str = "openfga/openfga:v1.23.1";
+const VALKEY_IMAGE: &str = "valkey/valkey:8.1-alpine";
+const VALKEY_PASSWORD: &str = "valkey";
 /// The database the migrations run in; each test's database is cloned from it.
 const TEMPLATE_DATABASE: &str = "todo_template";
 
@@ -39,16 +46,62 @@ macro_rules! tests {
 }
 pub(crate) use tests;
 
-/// What a test works with: its own database, and the shared OpenFGA store.
+/// What a test works with: its own database, and the shared OpenFGA store and Valkey.
 ///
-/// Tests share the store, so they use fresh ids (and [`user`]s) rather than expecting it empty.
+/// Tests share the store and Valkey, so they use fresh ids (and [`user`]s) rather than expecting them empty.
 pub struct TestContext {
     /// Connects to the test's own database as the application role, `todo`.
     pub pool: PgPool,
     pub authorization: Arc<dyn AuthorizationService>,
+    valkey: ConnectionManager,
+    discord: DiscordEndpoints,
 }
 
 impl TestContext {
+    pub fn sessions(&self) -> SessionStore {
+        SessionStore::new(self.valkey.clone())
+    }
+
+    /// The whole application router, on this context's dependencies.
+    pub fn app(&self) -> axum::Router {
+        let vars = [
+            ("AUTHENTICATION_SESSIONCOOKIENAME", crate::http_support::COOKIE_NAME),
+            ("AUTHENTICATION_SESSIONSIGNINGKEY", crate::http_support::SIGNING_KEY),
+            ("AUTHENTICATION_OAUTH_CLIENTID", "test-client"),
+            ("AUTHENTICATION_OAUTH_CLIENTSECRET", "test-secret"),
+            ("AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL", "http://localhost:5173/"),
+        ];
+        let config = Config::from_lookup(|name| {
+            vars.iter()
+                .find(|(var, _)| *var == name)
+                .map(|(_, value)| (*value).to_owned())
+        })
+        .expect("test configuration");
+        let provider =
+            DiscordProvider::new(&config.authentication.oauth, self.discord.clone()).expect("OAuth HTTP client");
+        app::router(AppState {
+            todo_lists: TodoListsHandler::new(self.todo_lists(), self.todos()),
+            todos: TodosHandler::new(self.todos()),
+            authenticator: Authenticator::new(&config.authentication, self.sessions(), provider),
+            cors: config.cors,
+        })
+    }
+
+    /// A client with no session.
+    pub fn anonymous(&self) -> crate::http_support::Client {
+        crate::http_support::Client {
+            app: self.app(),
+            cookie: None,
+        }
+    }
+
+    /// A client signed in as `user`.
+    pub async fn signed_in(&self, user: &str) -> crate::http_support::Client {
+        let cookie =
+            crate::http_support::session_cookie(&self.sessions(), user, chrono::TimeDelta::days(7), None).await;
+        self.anonymous().with_cookie(cookie)
+    }
+
     pub fn todo_lists(&self) -> TodoListService {
         TodoListService::new(self.pool.clone(), self.authorization.clone())
     }
@@ -67,6 +120,9 @@ pub fn user() -> String {
 pub struct TestEnv {
     postgres: ContainerAsync<Postgres>,
     openfga: ContainerAsync<GenericImage>,
+    valkey_container: ContainerAsync<GenericImage>,
+    valkey: ConnectionManager,
+    discord: DiscordEndpoints,
     admin: PgPool,
     host: String,
     port: u16,
@@ -77,15 +133,23 @@ pub struct TestEnv {
 }
 
 impl TestEnv {
-    /// Starts Postgres and OpenFGA, migrates the template database with the migrations image (db/Dockerfile)
-    /// and provisions OpenFGA with the provisioning image (fga/provision).
+    /// Starts Postgres, OpenFGA and Valkey, migrates the template database with the migrations image
+    /// (db/Dockerfile), provisions OpenFGA with the provisioning image (fga/provision), and serves a stand-in
+    /// for Discord's OAuth endpoints.
     pub async fn start() -> Self {
         let network = format!("rst-it-{}", Uuid::new_v4().simple());
-        let ((postgres, admin, host, port), (openfga, authorization)) =
-            tokio::join!(start_postgres(&network), start_openfga(&network));
+        let ((postgres, admin, host, port), (openfga, authorization), (valkey_container, valkey), discord) = tokio::join!(
+            start_postgres(&network),
+            start_openfga(&network),
+            start_valkey(),
+            crate::http_support::start_discord()
+        );
         Self {
             postgres,
             openfga,
+            valkey_container,
+            valkey,
+            discord,
             admin,
             host,
             port,
@@ -113,6 +177,8 @@ impl TestEnv {
         TestContext {
             pool,
             authorization: self.authorization.clone(),
+            valkey: self.valkey.clone(),
+            discord: self.discord.clone(),
         }
     }
 
@@ -121,6 +187,7 @@ impl TestEnv {
         self.admin.close().await;
         self.postgres.rm().await.expect("remove Postgres");
         self.openfga.rm().await.expect("remove OpenFGA");
+        self.valkey_container.rm().await.expect("remove Valkey");
     }
 }
 
@@ -218,6 +285,26 @@ async fn start_openfga(network: &str) -> (ContainerAsync<GenericImage>, Arc<dyn 
     .await
     .expect("connect to OpenFGA");
     (openfga, Arc::new(authorization))
+}
+
+async fn start_valkey() -> (ContainerAsync<GenericImage>, ConnectionManager) {
+    let (image, tag) = split(VALKEY_IMAGE);
+    let valkey = GenericImage::new(image, tag)
+        .with_exposed_port(6379.tcp())
+        .with_wait_for(WaitFor::message_on_stdout("Ready to accept connections"))
+        .with_cmd(["valkey-server", "--requirepass", VALKEY_PASSWORD])
+        .start()
+        .await
+        .expect("start Valkey");
+    let host = valkey.get_host().await.expect("Valkey host");
+    let port = valkey.get_host_port_ipv4(6379.tcp()).await.expect("Valkey port");
+    let url = format!("redis://:{VALKEY_PASSWORD}@{host}:{port}");
+    let connection = redis::Client::open(url)
+        .expect("Valkey URL")
+        .get_connection_manager()
+        .await
+        .expect("connect to Valkey");
+    (valkey, connection)
 }
 
 fn options(host: &str, port: u16, user: &str, password: &str, database: &str) -> PgConnectOptions {

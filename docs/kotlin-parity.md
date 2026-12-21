@@ -36,11 +36,17 @@ The last column says whether Kotlin should change to match; "No" marks a deliber
 
 | Behavior | Rust | Kotlin | Backport to Kotlin? |
 |---|---|---|---|
-| Schema violations (missing field, wrong type, empty `name`, `pageSize` out of range) | 422, from the generated request validation | 400 for missing fields and paging, 422 for an empty `name` | Undecided |
-| Request-validation Problem Details | the generator's shape: `code`, and `errors` as a list of `{code, location, message}`; no `detail` or `instance` | `detail`, `instance`, and `errors` as a map of field → messages | No: Rust should change. Rewrite the generator's errors into the contract's shape in a response middleware. |
-| Every operation | 501 placeholder | implemented | No: temporary |
+| Schema violations (missing field, wrong type, empty `name`, `pageSize` out of range) | 400, as in Go: the generated router's 422 is rewritten | 400 for missing fields and paging, 422 for an empty `name` | Undecided |
+| Body of a schema-violation 400 | `detail` "The request doesn't match the API contract", and `errors` (field → the generator's messages) | `detail` is the parser's message; no `errors` (Go the same) | No: the generator reports every field, so Rust keeps them |
+| Wrong method on an API path | 405 problem | 405, empty body (Go: plain text) | No |
+| Unknown path under `/api/v1` | 404 problem, after the session check | 404, empty body | No |
 
-Go returns 400 for every schema violation, empty `name` included.
+Everything else at the HTTP edge matches Kotlin and Go: problem types, titles and details (not-found, forbidden,
+validation and server-error messages), `instance` as `urn:request:<X-Request-Id>`, malformed path ids as 404, paging
+defaults and bounds, the 302 to `/login` without a session, the OAuth `state` cookie and its 401 on mismatch,
+`/sessions` without tokens, the Valkey key layout, the signed cookie format (`<id>/<hex HMAC-SHA256>`; the jar
+percent-encodes the `/` on the wire and decodes it on the way in), and refresh within a day of expiry. Lock timeouts
+are 500s in all three.
 
 ## Code generation
 
@@ -49,8 +55,9 @@ own validation type shadows that name ([openapi-to-rust#140](https://github.com/
 The wire format is the same in all templates; only the Rust type name differs. Don't rename the shared schema to avoid
 this: it changes the generated code in the other templates and in `e2e/`.
 
-The generated trait methods receive only the parsed parameters, not the request. Authentication will run as axum
-middleware, which hands the session's user to the service layer through a `tokio::task_local!`.
+The generated trait methods receive only the parsed parameters, not the request. The session middleware hands the
+user to the handlers through a `tokio::task_local!`, and the request-id middleware does the same for problem
+`instance`s. Kotlin and Go read both from the request.
 
 ## Implementation differences
 
@@ -70,14 +77,19 @@ These don't change behavior:
   model with the SDK.
 - **Service errors.** Rust returns one error enum per module; Kotlin uses `kotlin-result` with sealed error types, Go
   typed errors matched with `errors.As`. The cases are the same.
+- **OAuth client.** Rust calls Discord's token and identity endpoints with reqwest directly (the `oauth2` crate pins
+  an older reqwest); Kotlin uses Ktor's OAuth plugin, Go `golang.org/x/oauth2`. Rust's integration tests cover the
+  callback against a local stand-in for Discord; Kotlin's cover `/login` and state mismatches, and Go's neither.
+- **API handlers.** The generated traits follow the spec's tags, so `todo_list::api` implements `TodoListsApi`,
+  including the operations on a list's todos, as Kotlin's `TodoListController` does. Those pass through to
+  `todo::api`, where the todo logic lives, as in Go's `todo` package (Go combines per-package handlers by embedding,
+  which Rust trait impls can't do).
+- **HTTP tests.** Rust sends requests through the router in process (`tower::ServiceExt::oneshot`); Kotlin uses Ktor's
+  `testApplication`, Go an `httptest.Server`.
 - **Atomic tuple writes.** All three write tuples inside the database transaction. In Rust a failed write returns
   early with `?`, which drops the uncommitted transaction and so rolls it back.
 
 ## Not yet ported
 
-- The API handlers for the feature modules, and the problem-details mapping of service errors.
-- Sessions in Valkey and Discord OAuth.
-- Health checks, metrics and OpenTelemetry tracing.
-- HTTP-level integration tests, a Valkey container, and coverage upload to Codecov.
-- Swagger UI.
-- CORS.
+- Health checks (`/health`), metrics (`/metrics`) and OpenTelemetry tracing.
+- Coverage upload to Codecov.
