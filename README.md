@@ -3,9 +3,8 @@
 A Rust web service template with an API-first (OpenAPI) design. The example domain is a small Todo API (todo lists,
 and todos within them).
 
-> **Status: in progress.** The workspace, code generation, configuration, container, CI and the data layer
-> (repositories, with integration tests) are in place. Every API operation still answers **501 Not Implemented**:
-> services, authentication, authorization and observability come next.
+> **Status: in progress.** The API is implemented end to end: handlers, services, repositories, authorization,
+> sessions and Discord sign-in, with integration tests. Observability (health checks, metrics, tracing) comes next.
 
 This template has Kotlin and Go siblings that serve the same API on the same schema. See
 [docs/kotlin-parity.md](docs/kotlin-parity.md) if you maintain them; delete that file if you don't.
@@ -19,6 +18,10 @@ This template has Kotlin and Go siblings that serve the same API on the same sch
   schema at compile time.
 - **Authorization:** relationship-based, with [OpenFGA](https://openfga.dev) over gRPC
   ([openfga-client](https://github.com/vakamo-labs/openfga-client)).
+- **Authentication:** Discord OAuth 2.0 sign-in ([reqwest](https://github.com/seanmonstar/reqwest)), with sessions in
+  [Valkey](https://valkey.io) ([redis-rs](https://github.com/redis-rs/redis-rs)) behind an HMAC-signed cookie.
+- **HTTP middleware:** [tower-http](https://github.com/tower-rs/tower-http) (CORS, panic recovery) and small axum
+  middleware of our own (request ids, access log, Problem Details).
 - **Migrations:** [dbmate](https://github.com/amacneil/dbmate), shipped as a migrations image (`db/Dockerfile`).
 - **Logging:** `tracing` with JSON output.
 - **Tests:** unit tests next to the code; integration tests against real containers with
@@ -31,9 +34,12 @@ This template has Kotlin and Go siblings that serve the same API on the same sch
 api/                  todo-api crate: code generated from the spec (never edit api/src/generated/)
   openapi/todo.yaml   the bundled spec, built from contracts/
 src/                  the service
+  app.rs              the router, its middleware, and startup wiring
+  http/               Problem Details, request ids, access log, rejection rewrite, paging parameters, Swagger UI
+  authn/              sessions, signed cookies, Discord OAuth, /login /callback /logout /sessions
   core/               shared building blocks: connection pool, paging, repository and service errors,
                       validation, authorization
-  todo_list/, todo/   feature modules: domain types, repositories and services
+  todo_list/, todo/   feature modules: domain types, repositories, services and API handlers
 .sqlx/                cached query metadata the sqlx macros check against (generated; commit it)
 tests/integration/    integration tests (Docker)
 contracts/            OpenAPI source (multi-file)
@@ -58,6 +64,13 @@ Environment variables; unset ones take the defaults.
 | `OPENFGA_APIURL` | `http://localhost:8081` | OpenFGA's gRPC endpoint |
 | `OPENFGA_STORENAME` | `todo` | The store to use when `OPENFGA_STOREID` is unset |
 | `OPENFGA_STOREID` | unset | The store to use; set it in any shared environment |
+| `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | `localhost` / `6379` / `valkey` | Valkey, for sessions (password never logged) |
+| `CORS_ALLOWEDHOSTS` | `localhost:5173` | Comma-separated hosts whose `http` and `https` origins may call the API |
+| `AUTHENTICATION_SESSIONCOOKIENAME` | `example-cookie-id` | The session cookie's name |
+| `AUTHENTICATION_SESSIONSIGNINGKEY` | a development key | Hex key that signs session cookies; set your own anywhere shared (never logged) |
+| `AUTHENTICATION_OAUTH_CLIENTID` / `_CLIENTSECRET` | empty | The Discord application's credentials |
+| `AUTHENTICATION_OAUTH_CALLBACKURL` | `http://localhost:8080/callback` | Where Discord sends the browser back; `https` makes cookies `Secure` |
+| `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL` | `http://localhost:5173` | Where the browser goes after signing in |
 | `LOG_LEVEL` | `INFO` | Minimum log level, or a `tracing` filter such as `info,tower_http=debug` |
 
 ## Running Locally
@@ -67,8 +80,19 @@ make run              # the service alone
 docker compose up     # the service plus Postgres, Valkey, OpenFGA, migrations and FGA provisioning
 ```
 
-The service listens on `http://localhost:8080`; the API is under `/api/v1`. Compose publishes Postgres on 5432 and
-OpenFGA's gRPC API on 8081.
+The service listens on `http://localhost:8080`; the API is under `/api/v1`, and Swagger UI at `/swagger`. Compose
+publishes Postgres on 5432, Valkey on 6379 and OpenFGA's gRPC API on 8081.
+
+Signing in needs a Discord application (Discord Developer Portal → Applications) with
+`http://localhost:8080/callback` as a redirect URL. Put its credentials in a git-ignored `.env`, which compose loads if
+present:
+
+```bash
+AUTHENTICATION_OAUTH_CLIENTID=...
+AUTHENTICATION_OAUTH_CLIENTSECRET=...
+```
+
+Then open `http://localhost:8080/login`.
 
 Store names aren't unique in OpenFGA. Without `OPENFGA_STOREID`, the service looks the store up by name and fails to
 start if no store, or more than one, has that name. Provisioning (`fga/provision`) creates exactly one `todo` store, so
@@ -79,7 +103,7 @@ the name works locally; set the id anywhere else.
 ```bash
 make build             # compile the workspace
 make test              # unit tests
-make test-integration  # integration tests (Docker: Postgres via Testcontainers)
+make test-integration  # integration tests (Docker: Postgres, OpenFGA and Valkey via Testcontainers)
 make lint              # rustfmt check + clippy with warnings as errors (make lint-fix to apply fixes)
 make generate-api      # regenerate api/src/generated from api/openapi/todo.yaml
 make generate-db       # regenerate .sqlx/ (needs a migrated database: docker compose up db dbmate)
@@ -203,19 +227,44 @@ implements it.
 The store and its latest model are resolved once at startup. Provisioning a new model version takes effect at the next
 start.
 
+## Authentication
+
+Users sign in with Discord (OAuth 2.0 authorization code flow, scope `identify`). The session lives in Valkey; the
+browser holds only its id, signed.
+
+- **`GET /login`** generates a random `state`, binds it to the browser with a 10-minute `oauth_state` cookie
+  (`HttpOnly`, `SameSite=Lax` so it survives the redirect back from Discord), and redirects to Discord.
+- **`GET /callback`** clears that cookie and checks the returned `state` against it before anything else, which stops
+  login CSRF. It then exchanges the code, looks the user up, stores the session, sets the session cookie and redirects
+  to `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL`. Any failure is a 401 Problem Details.
+- **`GET /logout`** deletes the session and the cookie, and redirects to `/login`.
+- **`GET /sessions`** lists the signed-in user's live sessions as `{userId, expiration}`. Tokens never leave the server.
+
+Sessions are stored as JSON at `session:<id>` and expire with the user's token. Each user's sessions are also indexed in
+the sorted set `user:<user-id>:sessions`, scored by expiry, which `/sessions` reads (pruning expired entries). The
+cookie holds `<id>/<hex HMAC-SHA256 of id>`, keyed by `AUTHENTICATION_SESSIONSIGNINGKEY`, and expires with the session.
+
+`/api/v1` and `/sessions` require a session. The middleware (`authn::require_session`) verifies the cookie's signature,
+loads the session, and redirects to `/login` if either fails. Within a day of expiry it refreshes the tokens first and
+re-issues the cookie; if that fails, the user signs in again. Handlers read the user with `authn::current_user()`,
+which the middleware sets for the request (a `tokio::task_local!`), because the generated trait methods receive only
+the parsed parameters.
+
 ## Testing
 
 - **Unit tests** sit next to the code and need nothing external (`make test`).
 - **Integration tests** (`tests/integration/`, `make test-integration`) need Docker. They use their own runner
   (`harness = false`, with libtest-mimic), because they share containers. `main` starts Postgres and OpenFGA once. It
   migrates a template database with the migrations image (built from `db/`), and provisions OpenFGA with the
-  provisioning image (built from `fga/provision/`). Each test then gets its own database cloned from the template, so
-  tests run in parallel and never see each other's rows. They share the OpenFGA store, so they use fresh ids and users.
+  provisioning image (built from `fga/provision/`). It also starts Valkey, and serves a stand-in for Discord's token and
+  identity endpoints on a local port. Each test then gets its own database cloned from the template, so tests run in
+  parallel and never see each other's rows. They share the OpenFGA store and Valkey, so they use fresh ids and users.
   When the run ends, the containers are removed. Filtering and output work as with `cargo test`.
 
 To add an integration test, write an `async fn name(cx: TestContext)` in a module under `tests/integration/` and list it
 in that module's `tests![...]`. `TestContext` has the test's `pool`, the `authorization` service, and constructors for
-the services.
+the services. For HTTP tests, `cx.signed_in(user)` returns a client with a stored session (`cx.anonymous()`, one
+without); it sends requests through the whole router in process, no port needed.
 
 ## Container
 
@@ -251,7 +300,23 @@ instead.
 
 ## API Behavior
 
-- **Requests are validated against the spec before any handler runs.** Malformed JSON or an unparsable parameter is a
-  400, an unsupported content type a 415, and a schema violation (missing field, wrong type, `minLength`, a `pageSize`
-  outside 1–100) a 422. These responses are `application/problem+json`, and they name the field location, never the
-  submitted value.
+Every error is RFC 9457 Problem Details (`application/problem+json`): `type`, `title` (the status text), `status`,
+`detail`, `instance` (`urn:request:<request id>`) and, for field errors, `errors` (field → messages).
+
+| Status | `type` (under `https://example.com/errors/`) | When |
+|---|---|---|
+| 400 | `bad-request` | The request breaks the spec: malformed JSON, an unparsable parameter, a missing field, a wrong type, an empty `name`, a `pageSize` outside 1–100. `errors` names the fields, never the submitted values. |
+| 401 | `unauthorized` | Sign-in failed (`/callback`) |
+| 403 | `forbidden` | The user can read the resource but lacks the permission: `Forbidden: missing 'can_write' on listId=<id>` |
+| 404 | `not-found` | The resource doesn't exist, the user can't read it, or the id isn't a UUID: `Todo list not found: listId=<id>` |
+| 422 | `unprocessable-entity` | The service's own rules: a name over 255 characters, an empty description |
+| 500 | `server-error` | Anything unexpected, panics included. The cause is logged, never returned. |
+
+Requests are checked against the spec by the generated router before any handler runs; a middleware
+(`http::contract`) rewrites its rejections into the shape above. Lock timeouts are 500s too.
+
+A request without a valid session gets `302 Found` to `/login`, not a 401: the API serves a browser frontend.
+
+Every response carries `X-Request-Id`: the client's, if it sent a well-formed one (1–64 of `A-Z a-z 0-9 . _ -`),
+otherwise a generated one. Every log line written during the request carries it (the `request` span), including
+the access log line each request ends with.

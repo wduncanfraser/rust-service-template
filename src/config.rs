@@ -6,7 +6,10 @@ use std::time::Duration;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub server: Server,
+    pub cors: Cors,
+    pub authentication: Authentication,
     pub database: Database,
+    pub redis: Redis,
     pub openfga: OpenFga,
     /// `LOG_LEVEL`: minimum log level (`trace`, `debug`, `info`, `warn` or `error`). Default `INFO`.
     pub log_level: String,
@@ -20,6 +23,59 @@ pub struct Server {
     /// `SERVER_SHUTDOWN_TIMEOUT`: how long in-flight requests may run after a shutdown signal, as a
     /// duration such as `15s`. Default `15s`.
     pub shutdown_timeout: Duration,
+}
+
+/// Browser origins allowed to call the API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cors {
+    /// `CORS_ALLOWEDHOSTS`: comma-separated `host[:port]` values; both the `http` and `https` origin of each is
+    /// allowed. Default `localhost:5173`.
+    pub allowed_hosts: Vec<String>,
+}
+
+/// Sessions and the OAuth provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Authentication {
+    /// `AUTHENTICATION_SESSIONCOOKIENAME`. Default `example-cookie-id`.
+    pub session_cookie_name: String,
+    /// `AUTHENTICATION_SESSIONSIGNINGKEY`: the hex-encoded HMAC key that signs session cookies. The default is a
+    /// development key: set your own anywhere else.
+    pub session_signing_key: SigningKey,
+    pub oauth: OAuth,
+}
+
+/// The Discord OAuth 2.0 application.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OAuth {
+    /// `AUTHENTICATION_OAUTH_CALLBACKURL`: where Discord sends the browser back to. Session cookies are marked
+    /// `Secure` when it is `https`. Default `http://localhost:8080/callback`.
+    pub callback_url: String,
+    /// `AUTHENTICATION_OAUTH_CLIENTID`. Unset by default.
+    pub client_id: String,
+    /// `AUTHENTICATION_OAUTH_CLIENTSECRET`. Unset by default.
+    pub client_secret: Secret,
+    /// `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL`: where the browser goes after signing in. Default
+    /// `http://localhost:5173`.
+    pub post_login_redirect_url: String,
+}
+
+/// The Valkey (Redis-compatible) session store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Redis {
+    /// `REDIS_HOST`. Default `localhost`.
+    pub host: String,
+    /// `REDIS_PORT`. Default `6379`.
+    pub port: u16,
+    /// `REDIS_PASSWORD`. Default `valkey`.
+    pub password: Secret,
+}
+
+impl Redis {
+    /// The connection URL, password included.
+    #[must_use]
+    pub fn url(&self) -> String {
+        format!("redis://:{}@{}:{}", self.password.expose(), self.host, self.port)
+    }
 }
 
 /// Postgres connection settings.
@@ -62,6 +118,30 @@ impl Secret {
     }
 }
 
+impl From<&str> for Secret {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+/// A decoded HMAC key. `Debug` prints `***`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SigningKey(Vec<u8>);
+
+impl SigningKey {
+    /// The key bytes.
+    #[must_use]
+    pub fn expose(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SigningKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
+}
+
 impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("***")
@@ -70,10 +150,11 @@ impl std::fmt::Debug for Secret {
 
 /// A variable is set to a value that can't be parsed.
 #[derive(Debug, thiserror::Error)]
-#[error("invalid {name}={value:?}: {reason}")]
+#[error("invalid {name}{}: {reason}", value.as_ref().map_or_default(|v| format!("={v:?}")))]
 pub struct ConfigError {
     name: &'static str,
-    value: String,
+    /// The value, unless it's a secret.
+    value: Option<String>,
     reason: String,
 }
 
@@ -102,6 +183,37 @@ impl Config {
                     humantime::parse_duration(v).map_err(|e| e.to_string())
                 })?,
             },
+            cors: Cors {
+                allowed_hosts: string(&lookup, "CORS_ALLOWEDHOSTS", "localhost:5173")
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|host| !host.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            },
+            authentication: Authentication {
+                session_cookie_name: string(&lookup, "AUTHENTICATION_SESSIONCOOKIENAME", "example-cookie-id"),
+                session_signing_key: secret_var(
+                    &lookup,
+                    "AUTHENTICATION_SESSIONSIGNINGKEY",
+                    "6819b57a326945c1968f45236589",
+                    |v| hex::decode(v).map(SigningKey).map_err(|_| "must be hex".to_owned()),
+                )?,
+                oauth: OAuth {
+                    callback_url: string(
+                        &lookup,
+                        "AUTHENTICATION_OAUTH_CALLBACKURL",
+                        "http://localhost:8080/callback",
+                    ),
+                    client_id: string(&lookup, "AUTHENTICATION_OAUTH_CLIENTID", ""),
+                    client_secret: Secret(string(&lookup, "AUTHENTICATION_OAUTH_CLIENTSECRET", "")),
+                    post_login_redirect_url: string(
+                        &lookup,
+                        "AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL",
+                        "http://localhost:5173",
+                    ),
+                },
+            },
             database: Database {
                 url: string(
                     &lookup,
@@ -113,6 +225,11 @@ impl Config {
                 pool_size: var(&lookup, "DATABASE_POOLSIZE", "10", |v| {
                     v.parse().map_err(|e| format!("{e}"))
                 })?,
+            },
+            redis: Redis {
+                host: string(&lookup, "REDIS_HOST", "localhost"),
+                port: var(&lookup, "REDIS_PORT", "6379", |v| v.parse().map_err(|e| format!("{e}")))?,
+                password: Secret(string(&lookup, "REDIS_PASSWORD", "valkey")),
             },
             openfga: OpenFga {
                 api_url: string(&lookup, "OPENFGA_APIURL", "http://localhost:8081"),
@@ -137,7 +254,21 @@ fn var<T>(
     parse: impl FnOnce(&str) -> Result<T, String>,
 ) -> Result<T, ConfigError> {
     let value = lookup(name).unwrap_or_else(|| default.to_owned());
-    parse(&value).map_err(|reason| ConfigError { name, value, reason })
+    parse(&value).map_err(|reason| ConfigError {
+        name,
+        value: Some(value),
+        reason,
+    })
+}
+
+/// [`var`] for a secret: an error leaves the value out.
+fn secret_var<T>(
+    lookup: &impl Fn(&str) -> Option<String>,
+    name: &'static str,
+    default: &str,
+    parse: impl FnOnce(&str) -> Result<T, String>,
+) -> Result<T, ConfigError> {
+    var(lookup, name, default, parse).map_err(|error| ConfigError { value: None, ..error })
 }
 
 #[cfg(test)]
@@ -163,6 +294,10 @@ mod tests {
         assert_eq!(config.openfga.api_url, "http://localhost:8081");
         assert_eq!(config.openfga.store_name, "todo");
         assert_eq!(config.openfga.store_id, None);
+        assert_eq!(config.cors.allowed_hosts, ["localhost:5173"]);
+        assert_eq!(config.authentication.session_cookie_name, "example-cookie-id");
+        assert_eq!(config.authentication.session_signing_key.expose().len(), 14);
+        assert_eq!(config.redis.url(), "redis://:valkey@localhost:6379");
     }
 
     #[test]
@@ -184,6 +319,21 @@ mod tests {
         assert_eq!(config.server.port, 9090);
         assert_eq!(config.server.shutdown_timeout, Duration::from_secs(60));
         assert_eq!(config.log_level, "debug");
+    }
+
+    #[test]
+    fn allowed_hosts_are_split_and_trimmed() {
+        let config = config(&[("CORS_ALLOWEDHOSTS", "a.example, b.example:8443,")]).expect("valid");
+        assert_eq!(config.cors.allowed_hosts, ["a.example", "b.example:8443"]);
+    }
+
+    #[test]
+    fn signing_key_must_be_hex() {
+        let error = config(&[("AUTHENTICATION_SESSIONSIGNINGKEY", "not-hex")]).expect_err("not hex");
+        assert_eq!(
+            error.to_string(),
+            "invalid AUTHENTICATION_SESSIONSIGNINGKEY: must be hex"
+        );
     }
 
     #[test]

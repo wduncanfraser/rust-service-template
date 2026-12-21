@@ -1,0 +1,168 @@
+//! `/login`, `/callback`, `/logout`, `/sessions` and session refresh, against a stand-in for Discord.
+
+use chrono::TimeDelta;
+use serde_json::Value;
+
+use crate::http_support::{COOKIE_NAME, DISCORD_USER, GOOD_CODE, GOOD_REFRESH_TOKEN, session_cookie};
+use crate::support::{Test, TestContext, tests, user};
+
+pub fn tests() -> Vec<Test> {
+    tests!(
+        login_binds_a_state_to_the_browser,
+        callback_rejects_a_missing_or_mismatched_state,
+        callback_rejects_a_code_the_provider_refuses,
+        callback_signs_in,
+        sessions_lists_the_users_sessions_without_tokens,
+        logout_ends_the_session,
+        sessions_near_expiry_are_refreshed,
+        failed_refresh_requires_signing_in_again,
+    )
+}
+
+/// The `name=value` pair of a `Set-Cookie` header.
+fn pair(set_cookie: &str) -> &str {
+    set_cookie.split(';').next().unwrap_or_default()
+}
+
+async fn login_binds_a_state_to_the_browser(cx: TestContext) {
+    let response = cx.anonymous().get("/login").await;
+    assert_eq!(response.status, 302, "{response:?}");
+    let location = response.header("location");
+    assert!(
+        location.starts_with("https://discord.example/oauth2/authorize?"),
+        "{location}"
+    );
+    assert!(
+        location.contains("client_id=test-client") && location.contains("scope=identify"),
+        "{location}"
+    );
+
+    let cookie = response.set_cookie("oauth_state").expect("state cookie");
+    let state = pair(cookie).trim_start_matches("oauth_state=");
+    assert_eq!(state.len(), 64, "{cookie}");
+    assert!(location.contains(&format!("state={state}")), "{location}");
+    for attribute in ["HttpOnly", "SameSite=Lax", "Path=/", "Max-Age=600"] {
+        assert!(cookie.contains(attribute), "{cookie} lacks {attribute}");
+    }
+}
+
+async fn callback_rejects_a_missing_or_mismatched_state(cx: TestContext) {
+    let client = cx.anonymous();
+    let no_cookie = client.get(&format!("/callback?state=abc&code={GOOD_CODE}")).await;
+    no_cookie.assert_problem(401, "unauthorized");
+    assert_eq!(no_cookie.body["detail"], "Authentication failed, please try again");
+
+    let mismatched = client
+        .with_cookie("oauth_state=expected")
+        .get(&format!("/callback?state=other&code={GOOD_CODE}"))
+        .await;
+    mismatched.assert_problem(401, "unauthorized");
+    let cleared = mismatched
+        .set_cookie("oauth_state")
+        .expect("the state cookie is cleared");
+    assert!(cleared.contains("Max-Age=0"), "{cleared}");
+}
+
+async fn callback_rejects_a_code_the_provider_refuses(cx: TestContext) {
+    let response = cx
+        .anonymous()
+        .with_cookie("oauth_state=s")
+        .get("/callback?state=s&code=bad")
+        .await;
+    response.assert_problem(401, "unauthorized");
+    assert!(response.set_cookie(COOKIE_NAME).is_none());
+}
+
+async fn callback_signs_in(cx: TestContext) {
+    let response = cx
+        .anonymous()
+        .with_cookie("oauth_state=s")
+        .get(&format!("/callback?state=s&code={GOOD_CODE}"))
+        .await;
+    assert_eq!(response.status, 302, "{response:?}");
+    assert_eq!(response.header("location"), "http://localhost:5173/");
+    let session = response.set_cookie(COOKIE_NAME).expect("session cookie");
+    assert!(
+        session.contains("HttpOnly") && session.contains("Max-Age="),
+        "{session}"
+    );
+
+    let lists = cx
+        .anonymous()
+        .with_cookie(pair(session))
+        .get("/api/v1/todo-lists")
+        .await;
+    assert_eq!(lists.status, 200, "{lists:?}");
+    let sessions = cx.anonymous().with_cookie(pair(session)).get("/sessions").await;
+    let users: Vec<&Value> = sessions
+        .body
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .map(|s| &s["userId"])
+        .collect();
+    assert!(
+        users.iter().all(|u| *u == DISCORD_USER) && !users.is_empty(),
+        "{sessions:?}"
+    );
+}
+
+async fn sessions_lists_the_users_sessions_without_tokens(cx: TestContext) {
+    let alice = user();
+    let client = cx.signed_in(&alice).await;
+    cx.signed_in(&alice).await;
+    cx.signed_in(&user()).await;
+
+    let response = client.get("/sessions").await;
+    assert_eq!(response.status, 200, "{response:?}");
+    let sessions = response.body.as_array().expect("array");
+    assert_eq!(sessions.len(), 2, "{response:?}");
+    for session in sessions {
+        let mut keys: Vec<&String> = session.as_object().expect("object").keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["expiration", "userId"]);
+        assert_eq!(session["userId"], alice.as_str());
+    }
+}
+
+async fn logout_ends_the_session(cx: TestContext) {
+    let client = cx.signed_in(&user()).await;
+    let response = client.get("/logout").await;
+    assert_eq!(response.status, 302, "{response:?}");
+    assert_eq!(response.header("location"), "/login");
+    assert!(response.set_cookie(COOKIE_NAME).expect("cleared").contains("Max-Age=0"));
+
+    let after = client.get("/api/v1/todo-lists").await;
+    assert_eq!(
+        (after.status.as_u16(), after.header("location")),
+        (302, "/login"),
+        "the stored session is gone"
+    );
+}
+
+async fn sessions_near_expiry_are_refreshed(cx: TestContext) {
+    let cookie = session_cookie(&cx.sessions(), &user(), TimeDelta::hours(2), Some(GOOD_REFRESH_TOKEN)).await;
+    let response = cx
+        .anonymous()
+        .with_cookie(cookie.clone())
+        .get("/api/v1/todo-lists")
+        .await;
+    assert_eq!(response.status, 200, "{response:?}");
+    let reissued = response
+        .set_cookie(COOKIE_NAME)
+        .expect("cookie re-issued with the new expiry");
+    // The jar percent-encodes the `/` between id and signature, and decodes it on the way back in.
+    assert_eq!(pair(reissued).replace("%2F", "/"), cookie, "same session id");
+}
+
+async fn failed_refresh_requires_signing_in_again(cx: TestContext) {
+    for refresh_token in [Some("revoked"), None] {
+        let cookie = session_cookie(&cx.sessions(), &user(), TimeDelta::hours(2), refresh_token).await;
+        let response = cx.anonymous().with_cookie(cookie).get("/api/v1/todo-lists").await;
+        assert_eq!(
+            (response.status.as_u16(), response.header("location")),
+            (302, "/login"),
+            "{refresh_token:?}"
+        );
+    }
+}

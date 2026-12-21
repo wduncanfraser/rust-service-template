@@ -1,57 +1,117 @@
-//! HTTP application: the generated API routes, mounted under `/api/v1`.
+//! The HTTP application: every route and the middleware around them.
 
 use axum::Router;
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, Uri, header};
+use axum::middleware::{from_fn, from_fn_with_state};
+use axum::response::IntoResponse;
+use tower_http::catch_panic::CatchPanicLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
-use crate::api::NotImplemented;
+use std::sync::Arc;
+
+use crate::authn::{Authenticator, DiscordEndpoints, DiscordProvider, SessionStore, require_session};
+use crate::config::{self, Config};
+use crate::core::authorization::{OpenFgaAuthorizationService, OpenFgaSetupError};
+use crate::core::database;
+use crate::http::contract::rewrite_rejections;
+use crate::http::middleware::{access_log, panic_response, request_id};
+use crate::http::problem::{Problem, types};
+use crate::http::swagger;
+use crate::todo::api::TodosHandler;
+use crate::todo::service::TodoService;
+use crate::todo_list::api::TodoListsHandler;
+use crate::todo_list::service::TodoListService;
 
 /// Base path of the API, from the spec's `servers` URL.
 pub const API_BASE_PATH: &str = "/api/v1";
 
-/// Builds the application router.
-pub fn router() -> Router {
-    let api = todo_api::server::router::build_router(NotImplemented, NotImplemented);
-    Router::new().nest(API_BASE_PATH, api)
+/// What the routes need.
+#[derive(Debug, Clone)]
+pub struct AppState {
+    pub todo_lists: TodoListsHandler,
+    pub todos: TodosHandler,
+    pub authenticator: Authenticator,
+    pub cors: config::Cors,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode, header};
-    use http_body_util::BodyExt;
-    use tower::ServiceExt;
+/// A dependency couldn't be set up at startup.
+#[derive(Debug, thiserror::Error)]
+pub enum StartupError {
+    #[error("database configuration is invalid")]
+    Database(#[from] sqlx::Error),
+    #[error("can't set up OpenFGA")]
+    Authorization(#[from] OpenFgaSetupError),
+    #[error("can't connect to Valkey")]
+    Valkey(#[from] redis::RedisError),
+    #[error("can't build the OAuth HTTP client")]
+    OAuth(#[from] reqwest::Error),
+}
 
-    async fn send(request: Request<Body>) -> (StatusCode, Option<String>, serde_json::Value) {
-        let response = router().oneshot(request).await.expect("router is infallible");
-        let status = response.status();
-        let content_type = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .map(|v| v.to_str().expect("ASCII content type").to_owned());
-        let bytes = response.into_body().collect().await.expect("body").to_bytes();
-        let body = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
-        (status, content_type, body)
+impl AppState {
+    /// Connects to the dependencies and builds the services.
+    ///
+    /// # Errors
+    ///
+    /// Fails if OpenFGA or Valkey can't be reached or a setting is invalid. Database connections open on first
+    /// use.
+    pub async fn connect(config: &Config) -> Result<Self, StartupError> {
+        let pool = database::pool(&config.database)?;
+        let authorization = Arc::new(OpenFgaAuthorizationService::connect(&config.openfga).await?);
+        let valkey = redis::Client::open(config.redis.url())?
+            .get_connection_manager()
+            .await?;
+        let provider = DiscordProvider::new(&config.authentication.oauth, DiscordEndpoints::default())?;
+        Ok(Self {
+            todo_lists: TodoListsHandler::new(
+                TodoListService::new(pool.clone(), authorization.clone()),
+                TodoService::new(pool.clone(), authorization.clone()),
+            ),
+            todos: TodosHandler::new(TodoService::new(pool, authorization)),
+            authenticator: Authenticator::new(&config.authentication, SessionStore::new(valkey), provider),
+            cors: config.cors.clone(),
+        })
     }
+}
 
-    #[tokio::test]
-    async fn operations_answer_not_implemented_with_problem_details() {
-        let request = Request::get("/api/v1/todo-lists")
-            .body(Body::empty())
-            .expect("valid request");
-        let (status, content_type, body) = send(request).await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(content_type.as_deref(), Some("application/problem+json"));
-        assert_eq!(body["status"], 501);
-    }
+/// Builds the application router.
+///
+/// Request flow: request id → panic recovery → access log → CORS → routes. Under `/api/v1`: session check
+/// (302 to `/login` without one) → the generated router (request validation, then the handler), whose
+/// rejections are rewritten into the contract's Problem Details.
+pub fn router(state: AppState) -> Router {
+    let api = todo_api::build_router(state.todo_lists, state.todos)
+        .fallback(|uri: Uri| async move { Problem::not_found(format!("No route for {}", uri.path())).into_response() })
+        .method_not_allowed_fallback(|method: Method, uri: Uri| async move {
+            let detail = format!("{method} isn't allowed on {}", uri.path());
+            Problem::new(StatusCode::METHOD_NOT_ALLOWED, types::BAD_REQUEST, detail).into_response()
+        })
+        .layer(from_fn(rewrite_rejections))
+        .layer(from_fn_with_state(state.authenticator.clone(), require_session));
 
-    #[tokio::test]
-    async fn generated_validation_runs_before_the_handler() {
-        let request = Request::post("/api/v1/todo-lists")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(r#"{"name":""}"#))
-            .expect("valid request");
-        let (status, content_type, _) = send(request).await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(content_type.as_deref(), Some("application/problem+json"));
-    }
+    Router::new()
+        .nest(API_BASE_PATH, api)
+        .merge(state.authenticator.routes())
+        .merge(swagger::routes())
+        .layer(cors(&state.cors))
+        .layer(from_fn(access_log))
+        .layer(CatchPanicLayer::custom(panic_response))
+        .layer(from_fn(request_id))
+}
+
+/// Allows the `http` and `https` origin of each allowed host.
+fn cors(config: &config::Cors) -> CorsLayer {
+    let origins: Vec<HeaderValue> = config
+        .allowed_hosts
+        .iter()
+        .flat_map(|host| [format!("http://{host}"), format!("https://{host}")])
+        .filter_map(|origin| HeaderValue::from_str(&origin).ok())
+        .collect();
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods([Method::GET, Method::HEAD, Method::POST, Method::PUT, Method::DELETE])
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::AUTHORIZATION,
+            HeaderName::from_static("x-request-id"),
+        ])
 }

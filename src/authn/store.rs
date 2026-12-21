@@ -1,0 +1,126 @@
+//! Sessions in Valkey.
+
+use chrono::Utc;
+use redis::AsyncCommands;
+use redis::aio::ConnectionManager;
+
+use super::session::UserSession;
+
+/// A session store operation failed.
+#[derive(Debug, thiserror::Error)]
+pub enum SessionStoreError {
+    #[error("session store request failed")]
+    Valkey(#[from] redis::RedisError),
+    #[error("stored session is malformed")]
+    Decode(#[from] serde_json::Error),
+}
+
+/// Keeps sessions in Valkey.
+///
+/// Each session is stored at `session:<id>`, expiring with its token, and indexed per user in the sorted set
+/// `user:<user-id>:sessions`, scored by expiry in epoch milliseconds, so a user's live sessions can be listed.
+#[derive(Clone)]
+pub struct SessionStore {
+    connection: ConnectionManager,
+}
+
+impl std::fmt::Debug for SessionStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SessionStore")
+    }
+}
+
+impl SessionStore {
+    #[must_use]
+    pub fn new(connection: ConnectionManager) -> Self {
+        Self { connection }
+    }
+
+    /// Stores the session under `id` and indexes it against its user.
+    ///
+    /// # Errors
+    ///
+    /// Fails if Valkey does.
+    pub async fn write(&self, id: &str, session: &UserSession) -> Result<(), SessionStoreError> {
+        let value = serde_json::to_string(session)?;
+        let expires_at = u64::try_from(session.expiration.timestamp()).unwrap_or(0);
+        #[allow(clippy::cast_precision_loss)] // epoch milliseconds fit an f64 exactly until the year 287396
+        let score = session.expiration.timestamp_millis() as f64;
+        redis::pipe()
+            .atomic()
+            .set_options(
+                session_key(id),
+                value,
+                redis::SetOptions::default().with_expiration(redis::SetExpiry::EXAT(expires_at)),
+            )
+            .ignore()
+            .zadd(user_sessions_key(&session.user_id), id, score)
+            .ignore()
+            .query_async::<()>(&mut self.connection.clone())
+            .await?;
+        Ok(())
+    }
+
+    /// The session stored under `id`, if any.
+    ///
+    /// # Errors
+    ///
+    /// Fails if Valkey does or the stored value can't be decoded.
+    pub async fn read(&self, id: &str) -> Result<Option<UserSession>, SessionStoreError> {
+        let value: Option<String> = self.connection.clone().get(session_key(id)).await?;
+        Ok(value.map(|value| serde_json::from_str(&value)).transpose()?)
+    }
+
+    /// Deletes the session and its index entry. A missing session isn't an error.
+    ///
+    /// # Errors
+    ///
+    /// Fails if Valkey does.
+    pub async fn invalidate(&self, id: &str) -> Result<(), SessionStoreError> {
+        let Some(session) = self.read(id).await? else {
+            return Ok(());
+        };
+        redis::pipe()
+            .atomic()
+            .zrem(user_sessions_key(&session.user_id), id)
+            .ignore()
+            .del(session_key(id))
+            .ignore()
+            .query_async::<()>(&mut self.connection.clone())
+            .await?;
+        Ok(())
+    }
+
+    /// The user's live sessions, pruning expired index entries first.
+    ///
+    /// # Errors
+    ///
+    /// Fails if Valkey does or a stored value can't be decoded.
+    pub async fn list_by_user(&self, user_id: &str) -> Result<Vec<UserSession>, SessionStoreError> {
+        let mut connection = self.connection.clone();
+        let key = user_sessions_key(user_id);
+        let () = connection
+            .zrembyscore(&key, "-inf", Utc::now().timestamp_millis())
+            .await?;
+        let ids: Vec<String> = connection.zrange(&key, 0, -1).await?;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let keys: Vec<String> = ids.iter().map(|id| session_key(id)).collect();
+        let values: Vec<Option<String>> = redis::cmd("MGET").arg(&keys).query_async(&mut connection).await?;
+        // A session can expire between ZRANGE and MGET.
+        values
+            .into_iter()
+            .flatten()
+            .map(|value| serde_json::from_str(&value).map_err(SessionStoreError::from))
+            .collect()
+    }
+}
+
+fn session_key(id: &str) -> String {
+    format!("session:{id}")
+}
+
+fn user_sessions_key(user_id: &str) -> String {
+    format!("user:{user_id}:sessions")
+}

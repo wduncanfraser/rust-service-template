@@ -1,0 +1,180 @@
+//! The Discord OAuth 2.0 authorization-code flow and token refresh.
+
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use serde::Deserialize;
+
+use super::session::UserSession;
+use crate::config;
+
+/// Discord's OAuth endpoints. Tests point them at a stand-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscordEndpoints {
+    pub authorize: String,
+    pub token: String,
+    pub identity: String,
+}
+
+impl Default for DiscordEndpoints {
+    fn default() -> Self {
+        Self {
+            authorize: "https://discord.com/oauth2/authorize".to_owned(),
+            token: "https://discord.com/api/oauth2/token".to_owned(),
+            identity: "https://discord.com/api/oauth2/@me".to_owned(),
+        }
+    }
+}
+
+/// The code exchange, identity lookup or token refresh failed.
+#[derive(Debug, thiserror::Error)]
+#[error("OAuth {step} failed")]
+pub struct OAuthError {
+    step: &'static str,
+    #[source]
+    source: Box<dyn std::error::Error + Send + Sync>,
+}
+
+impl OAuthError {
+    fn new(step: &'static str, source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        Self {
+            step,
+            source: source.into(),
+        }
+    }
+}
+
+/// Signs users in with Discord.
+#[derive(Debug, Clone)]
+pub struct DiscordProvider {
+    client: reqwest::Client,
+    endpoints: DiscordEndpoints,
+    client_id: String,
+    client_secret: config::Secret,
+    callback_url: String,
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_in: i64,
+}
+
+#[derive(Deserialize)]
+struct Identity {
+    expires: DateTime<Utc>,
+    user: IdentityUser,
+}
+
+#[derive(Deserialize)]
+struct IdentityUser {
+    id: String,
+}
+
+impl DiscordProvider {
+    /// # Errors
+    ///
+    /// Fails if the HTTP client can't be built (no TLS backend).
+    pub fn new(config: &config::OAuth, endpoints: DiscordEndpoints) -> Result<Self, reqwest::Error> {
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?;
+        Ok(Self {
+            client,
+            endpoints,
+            client_id: config.client_id.clone(),
+            client_secret: config.client_secret.clone(),
+            callback_url: config.callback_url.clone(),
+        })
+    }
+
+    /// Where `/login` sends the browser. `state` must be checked on the callback.
+    #[must_use]
+    pub fn authorize_url(&self, state: &str) -> String {
+        let query = [
+            ("response_type", "code"),
+            ("client_id", self.client_id.as_str()),
+            ("redirect_uri", self.callback_url.as_str()),
+            ("scope", "identify"),
+            ("state", state),
+        ];
+        let query: String = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(query)
+            .finish();
+        format!("{}?{query}", self.endpoints.authorize)
+    }
+
+    /// Trades an authorization code for tokens, looks up the user and builds their session.
+    ///
+    /// # Errors
+    ///
+    /// Fails if Discord rejects the code or the identity lookup fails.
+    pub async fn exchange(&self, code: &str) -> Result<UserSession, OAuthError> {
+        let token = self
+            .token(&[
+                ("grant_type", "authorization_code"),
+                ("code", code),
+                ("redirect_uri", &self.callback_url),
+            ])
+            .await
+            .map_err(|e| OAuthError::new("code exchange", e))?;
+        let identity: Identity = self
+            .client
+            .get(&self.endpoints.identity)
+            .bearer_auth(&token.access_token)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|e| OAuthError::new("identity lookup", e))?
+            .json()
+            .await
+            .map_err(|e| OAuthError::new("identity lookup", e))?;
+        if identity.user.id.is_empty() {
+            return Err(OAuthError::new("identity lookup", "the identity has no user id"));
+        }
+        Ok(UserSession {
+            user_id: identity.user.id,
+            access_token: token.access_token,
+            refresh_token: token.refresh_token,
+            expiration: identity.expires,
+        })
+    }
+
+    /// Exchanges the session's refresh token for new tokens.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the session has no refresh token or Discord rejects it.
+    pub async fn refresh(&self, session: &UserSession) -> Result<UserSession, OAuthError> {
+        let refresh_token = session
+            .refresh_token
+            .as_deref()
+            .ok_or_else(|| OAuthError::new("token refresh", "the session has no refresh token"))?;
+        let token = self
+            .token(&[("grant_type", "refresh_token"), ("refresh_token", refresh_token)])
+            .await
+            .map_err(|e| OAuthError::new("token refresh", e))?;
+        Ok(UserSession {
+            user_id: session.user_id.clone(),
+            access_token: token.access_token,
+            refresh_token: token.refresh_token.or_else(|| session.refresh_token.clone()),
+            expiration: Utc::now() + TimeDelta::seconds(token.expires_in),
+        })
+    }
+
+    /// Calls the token endpoint, with the client credentials in the form body.
+    async fn token(&self, grant: &[(&str, &str)]) -> Result<TokenResponse, reqwest::Error> {
+        let mut form = vec![
+            ("client_id", self.client_id.as_str()),
+            ("client_secret", self.client_secret.expose()),
+        ];
+        form.extend_from_slice(grant);
+        self.client
+            .post(&self.endpoints.token)
+            .form(&form)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await
+    }
+}

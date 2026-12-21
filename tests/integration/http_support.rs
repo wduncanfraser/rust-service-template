@@ -1,0 +1,198 @@
+//! Drives the whole router in process, and stands in for Discord's OAuth endpoints.
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::Form;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use axum::routing::{get, post};
+use chrono::{TimeDelta, Utc};
+use http_body_util::BodyExt;
+use rust_service_template::authn::{DiscordEndpoints, SessionStore, Signer, UserSession};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+/// The session cookie's name in tests.
+pub const COOKIE_NAME: &str = "test-session";
+/// The cookie signing key in tests, in hex.
+pub const SIGNING_KEY: &str = "00112233445566778899aabbccddeeff";
+
+/// The stand-in accepts this authorization code.
+pub const GOOD_CODE: &str = "good-code";
+/// The stand-in accepts this refresh token.
+pub const GOOD_REFRESH_TOKEN: &str = "good-refresh";
+/// The user the stand-in signs in.
+pub const DISCORD_USER: &str = "discord-user";
+
+/// A response, with its body parsed as JSON (`Null` if empty or not JSON).
+#[derive(Debug)]
+pub struct TestResponse {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Value,
+}
+
+impl TestResponse {
+    pub fn header(&self, name: &str) -> &str {
+        self.headers.get(name).map_or("", |v| v.to_str().expect("ASCII header"))
+    }
+
+    /// The `Set-Cookie` header for `name`.
+    pub fn set_cookie(&self, name: &str) -> Option<&str> {
+        self.headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find(|v| v.starts_with(&format!("{name}=")))
+    }
+
+    /// Asserts a Problem Details response with this status and type suffix (`not-found`, ...).
+    pub fn assert_problem(&self, status: u16, kind: &str) {
+        assert_eq!(self.status.as_u16(), status, "{self:?}");
+        assert_eq!(self.header("content-type"), "application/problem+json", "{self:?}");
+        assert_eq!(
+            self.body["type"],
+            format!("https://example.com/errors/{kind}"),
+            "{self:?}"
+        );
+        assert_eq!(self.body["status"], status, "{self:?}");
+        assert!(
+            self.body["instance"]
+                .as_str()
+                .is_some_and(|i| i.starts_with("urn:request:")),
+            "{self:?}"
+        );
+    }
+}
+
+/// Sends requests to the router, with a cookie header if set.
+#[derive(Clone)]
+pub struct Client {
+    pub app: Router,
+    pub cookie: Option<String>,
+}
+
+impl Client {
+    pub async fn send(&self, method: Method, path: &str, body: Option<Value>) -> TestResponse {
+        let request = Request::builder().method(method).uri(path);
+        let request = match body {
+            Some(body) => request
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string())),
+            None => request.body(Body::empty()),
+        }
+        .expect("valid request");
+        self.request(request).await
+    }
+
+    /// Sends `request`, adding the cookie header if set.
+    pub async fn request(&self, mut request: Request<Body>) -> TestResponse {
+        if let Some(cookie) = &self.cookie {
+            request
+                .headers_mut()
+                .insert(header::COOKIE, cookie.parse().expect("cookie header"));
+        }
+        let response = self
+            .app
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("the router is infallible");
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = response.into_body().collect().await.expect("body").to_bytes();
+        TestResponse {
+            status,
+            headers,
+            body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        }
+    }
+
+    pub async fn get(&self, path: &str) -> TestResponse {
+        self.send(Method::GET, path, None).await
+    }
+
+    pub async fn post(&self, path: &str, body: Value) -> TestResponse {
+        self.send(Method::POST, path, Some(body)).await
+    }
+
+    pub async fn put(&self, path: &str, body: Value) -> TestResponse {
+        self.send(Method::PUT, path, Some(body)).await
+    }
+
+    pub async fn delete(&self, path: &str) -> TestResponse {
+        self.send(Method::DELETE, path, None).await
+    }
+
+    /// The same client with another cookie header.
+    #[must_use]
+    pub fn with_cookie(&self, cookie: impl Into<String>) -> Self {
+        Self {
+            app: self.app.clone(),
+            cookie: Some(cookie.into()),
+        }
+    }
+}
+
+/// Stores a session for `user` and returns the cookie header that names it, as `/callback` would.
+pub async fn session_cookie(
+    store: &SessionStore,
+    user: &str,
+    expires_in: TimeDelta,
+    refresh_token: Option<&str>,
+) -> String {
+    let id = Uuid::new_v4().simple().to_string();
+    let session = UserSession {
+        user_id: user.to_owned(),
+        access_token: "test-access".to_owned(),
+        refresh_token: refresh_token.map(str::to_owned),
+        expiration: Utc::now() + expires_in,
+    };
+    store.write(&id, &session).await.expect("store session");
+    let signer = Signer::new(&hex::decode(SIGNING_KEY).expect("hex key"));
+    format!("{COOKIE_NAME}={}", signer.sign(&id))
+}
+
+/// Serves stand-ins for Discord's token and identity endpoints on a local port, for the life of the runtime.
+pub async fn start_discord() -> DiscordEndpoints {
+    async fn token(Form(form): Form<Vec<(String, String)>>) -> (StatusCode, axum::Json<Value>) {
+        let field = |name: &str| form.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+        let accepted = field("client_id") == Some("test-client")
+            && field("client_secret") == Some("test-secret")
+            && match field("grant_type") {
+                Some("authorization_code") => field("code") == Some(GOOD_CODE),
+                Some("refresh_token") => field("refresh_token") == Some(GOOD_REFRESH_TOKEN),
+                _ => false,
+            };
+        if !accepted {
+            return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid_grant"})));
+        }
+        let response =
+            json!({"access_token": "discord-access", "refresh_token": "discord-refresh", "expires_in": 604_800});
+        (StatusCode::OK, axum::Json(response))
+    }
+
+    async fn identity(headers: HeaderMap) -> (StatusCode, axum::Json<Value>) {
+        if headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) != Some("Bearer discord-access") {
+            return (StatusCode::UNAUTHORIZED, axum::Json(Value::Null));
+        }
+        let expires = (Utc::now() + TimeDelta::days(7)).to_rfc3339();
+        let response =
+            json!({"scopes": ["identify"], "expires": expires, "user": {"id": DISCORD_USER, "username": "test"}});
+        (StatusCode::OK, axum::Json(response))
+    }
+
+    let app = Router::new()
+        .route("/api/oauth2/token", post(token))
+        .route("/api/oauth2/@me", get(identity));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind the Discord stand-in");
+    let address = listener.local_addr().expect("local address");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve the Discord stand-in") });
+    DiscordEndpoints {
+        authorize: "https://discord.example/oauth2/authorize".to_owned(),
+        token: format!("http://{address}/api/oauth2/token"),
+        identity: format!("http://{address}/api/oauth2/@me"),
+    }
+}
