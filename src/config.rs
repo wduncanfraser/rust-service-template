@@ -7,6 +7,7 @@ use std::time::Duration;
 pub struct Config {
     pub server: Server,
     pub database: Database,
+    pub openfga: OpenFga,
     /// `LOG_LEVEL`: minimum log level (`trace`, `debug`, `info`, `warn` or `error`). Default `INFO`.
     pub log_level: String,
 }
@@ -32,6 +33,21 @@ pub struct Database {
     pub password: Secret,
     /// `DATABASE_POOLSIZE`: maximum pool connections. Default `10`.
     pub pool_size: u32,
+}
+
+/// OpenFGA settings.
+///
+/// Set `store_id` in any shared environment. Store names aren't unique in OpenFGA, so resolving the store by
+/// `store_name` is a convenience for local development and tests, where provisioning creates exactly one `todo`
+/// store; startup fails if the name matches more than one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenFga {
+    /// `OPENFGA_APIURL`: OpenFGA's gRPC endpoint. Default `http://localhost:8081`.
+    pub api_url: String,
+    /// `OPENFGA_STORENAME`: the store to use when `OPENFGA_STOREID` is unset. Default `todo`.
+    pub store_name: String,
+    /// `OPENFGA_STOREID`: the store to use. Unset by default.
+    pub store_id: Option<String>,
 }
 
 /// A configuration value that must not appear in logs: `Debug` prints `***`.
@@ -98,6 +114,11 @@ impl Config {
                     v.parse().map_err(|e| format!("{e}"))
                 })?,
             },
+            openfga: OpenFga {
+                api_url: string(&lookup, "OPENFGA_APIURL", "http://localhost:8081"),
+                store_name: string(&lookup, "OPENFGA_STORENAME", "todo"),
+                store_id: lookup("OPENFGA_STOREID").filter(|id| !id.is_empty()),
+            },
             log_level: string(&lookup, "LOG_LEVEL", "INFO"),
         })
     }
@@ -139,6 +160,9 @@ mod tests {
         assert_eq!(config.database.user, "todo");
         assert_eq!(config.database.password.expose(), "todo");
         assert_eq!(config.database.pool_size, 10);
+        assert_eq!(config.openfga.api_url, "http://localhost:8081");
+        assert_eq!(config.openfga.store_name, "todo");
+        assert_eq!(config.openfga.store_id, None);
     }
 
     #[test]

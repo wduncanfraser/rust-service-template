@@ -1,0 +1,360 @@
+//! [`AuthorizationService`] backed by OpenFGA, over gRPC.
+
+use async_trait::async_trait;
+use openfga_client::client::{
+    ConflictBehavior, OpenFgaClient, OpenFgaServiceClient, ReadAuthorizationModelsRequest, ReadRequestTupleKey,
+    TupleKey, TupleKeyWithoutCondition, WriteOptions,
+};
+use openfga_client::tonic::transport::Channel;
+use tracing::Instrument;
+use uuid::Uuid;
+
+use super::{
+    AuthorizationFailure, AuthorizationService, CheckError, Forbidden, Permission, Relation, Resource, ResourceType,
+    Tuple,
+};
+use crate::config;
+
+/// OpenFGA's default cap on tuples per write request (`OPENFGA_MAX_TUPLES_PER_WRITE`). Cleanup can exceed
+/// it, so [`AuthorizationService::delete_all_tuples_for`] deletes in chunks of this size.
+const MAX_TUPLES_PER_WRITE: usize = 100;
+/// OpenFGA's maximum page size for reads.
+const READ_PAGE_SIZE: i32 = 100;
+/// Bounds a read of every tuple involving one resource (100 tuples a page).
+const MAX_READ_PAGES: u32 = 10_000;
+
+/// OpenFGA could not be reached or isn't provisioned.
+#[derive(Debug, thiserror::Error)]
+pub enum OpenFgaSetupError {
+    #[error("connect to OpenFGA at {url}")]
+    Connect {
+        url: String,
+        #[source]
+        source: openfga_client::tonic::transport::Error,
+    },
+    #[error("find OpenFGA store {name:?}")]
+    FindStore {
+        name: String,
+        #[source]
+        source: openfga_client::error::Error,
+    },
+    #[error("OpenFGA store {0:?} not found: run provisioning (fga/provision) first")]
+    StoreNotFound(String),
+    #[error("read the OpenFGA authorization models")]
+    ReadModels(#[source] openfga_client::tonic::Status),
+    #[error("OpenFGA store {0} has no authorization model: run provisioning (fga/provision) first")]
+    NoModel(String),
+}
+
+/// [`AuthorizationService`] backed by an OpenFGA store.
+///
+/// The store and its latest authorization model are resolved once, in [`Self::connect`], and pinned for
+/// every request. Provisioning a new model version takes effect at the next start.
+#[derive(Debug, Clone)]
+pub struct OpenFgaAuthorizationService {
+    client: OpenFgaClient<Channel>,
+}
+
+impl OpenFgaAuthorizationService {
+    /// Connects to OpenFGA and resolves the store and its latest authorization model.
+    ///
+    /// # Errors
+    ///
+    /// Fails if OpenFGA is unreachable, or the store or model doesn't exist.
+    pub async fn connect(config: &config::OpenFga) -> Result<Self, OpenFgaSetupError> {
+        let mut service = OpenFgaServiceClient::connect(config.api_url.clone())
+            .await
+            .map_err(|source| OpenFgaSetupError::Connect {
+                url: config.api_url.clone(),
+                source,
+            })?;
+
+        let store_id = match &config.store_id {
+            Some(id) => id.clone(),
+            None => {
+                service
+                    .get_store_by_name(&config.store_name)
+                    .await
+                    .map_err(|source| OpenFgaSetupError::FindStore {
+                        name: config.store_name.clone(),
+                        source,
+                    })?
+                    .ok_or_else(|| OpenFgaSetupError::StoreNotFound(config.store_name.clone()))?
+                    .id
+            }
+        };
+
+        // Models are listed newest first.
+        let latest = service
+            .read_authorization_models(ReadAuthorizationModelsRequest {
+                store_id: store_id.clone(),
+                page_size: Some(1),
+                continuation_token: String::new(),
+            })
+            .await
+            .map_err(OpenFgaSetupError::ReadModels)?
+            .into_inner()
+            .authorization_models
+            .into_iter()
+            .next()
+            .ok_or_else(|| OpenFgaSetupError::NoModel(store_id.clone()))?;
+
+        Ok(Self {
+            client: service.into_client(&store_id, &latest.id),
+        })
+    }
+
+    async fn allowed(
+        &self,
+        user_id: &str,
+        permission: Permission,
+        resource: Resource,
+    ) -> Result<bool, AuthorizationFailure> {
+        self.client
+            .check_simple(TupleKeyWithoutCondition {
+                user: user(user_id),
+                relation: permission.relation().to_owned(),
+                object: object(resource),
+            })
+            .await
+            .map_err(|e| AuthorizationFailure::new("check", e))
+    }
+
+    /// Reads every tuple matching `filter`.
+    async fn read_all(
+        &self,
+        filter: ReadRequestTupleKey,
+    ) -> Result<Vec<TupleKeyWithoutCondition>, AuthorizationFailure> {
+        let tuples = self
+            .client
+            .read_all_pages(Some(filter), READ_PAGE_SIZE, MAX_READ_PAGES)
+            .await
+            .map_err(|e| AuthorizationFailure::new("read", e))?;
+        Ok(tuples
+            .into_iter()
+            .filter_map(|tuple| tuple.key)
+            .map(|key| TupleKeyWithoutCondition {
+                user: key.user,
+                relation: key.relation,
+                object: key.object,
+            })
+            .collect())
+    }
+
+    /// Deletes `keys` in chunks, one OpenFGA transaction each. Already-missing tuples are ignored, so a retry
+    /// after a partial failure converges.
+    async fn delete_chunked(&self, keys: Vec<TupleKeyWithoutCondition>) -> Result<(), AuthorizationFailure> {
+        let options = WriteOptions {
+            on_duplicate: ConflictBehavior::Fail,
+            on_missing: ConflictBehavior::Ignore,
+        };
+        for chunk in keys.chunks(MAX_TUPLES_PER_WRITE) {
+            self.client
+                .write_with_options(None, chunk.to_vec(), options)
+                .await
+                .map_err(|e| AuthorizationFailure::new("delete", e))?;
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl AuthorizationService for OpenFgaAuthorizationService {
+    /// A denied permission is followed by a `can_read` check, to tell "no access at all" (`NotFound`) from
+    /// "can see it, can't do this" (`Forbidden`).
+    async fn check(&self, user_id: &str, permission: Permission, resource: Resource) -> Result<(), CheckError> {
+        let span = tracing::info_span!("openfga.check", openfga.object = %object(resource), openfga.relation = permission.relation());
+        async {
+            if self.allowed(user_id, permission, resource).await? {
+                return Ok(());
+            }
+            // When the denied permission was can_read itself, there's nothing more to learn.
+            if permission != Permission::CanRead && self.allowed(user_id, Permission::CanRead, resource).await? {
+                return Err(CheckError::Forbidden(Forbidden { resource, permission }));
+            }
+            Err(CheckError::NotFound)
+        }
+        .instrument(span)
+        .await
+    }
+
+    /// Uses OpenFGA's `ListObjects`, which caps its result (1000 objects by default). That's fine at this
+    /// template's scale, but not for a service where a user can reach many resources. There, keep a
+    /// "who can see what" table in the database, synced from OpenFGA's change feed (`ReadChanges`), and join
+    /// it into the listing query instead.
+    async fn list_resource_ids(
+        &self,
+        user_id: &str,
+        permission: Permission,
+        resource_type: ResourceType,
+    ) -> Result<Vec<Uuid>, AuthorizationFailure> {
+        let type_name = type_name(resource_type);
+        let span = tracing::info_span!("openfga.listObjects", openfga.type = type_name, openfga.relation = permission.relation());
+        async {
+            let objects = self
+                .client
+                .list_objects(type_name, permission.relation(), user(user_id), None, None)
+                .await
+                .map_err(|e| AuthorizationFailure::new("list objects", e))?
+                .into_inner()
+                .objects;
+            objects
+                .iter()
+                .map(|object| {
+                    object
+                        .strip_prefix(type_name)
+                        .and_then(|rest| rest.strip_prefix(':'))
+                        .and_then(|id| Uuid::parse_str(id).ok())
+                        .ok_or_else(|| {
+                            AuthorizationFailure::new("list objects", format!("unexpected object {object:?}"))
+                        })
+                })
+                .collect()
+        }
+        .instrument(span)
+        .await
+    }
+
+    async fn write_tuples(&self, tuples: &[Tuple]) -> Result<(), AuthorizationFailure> {
+        let keys: Vec<TupleKey> = tuples.iter().map(tuple_key).collect();
+        self.client
+            .write(keys, None)
+            .instrument(tracing::info_span!("openfga.writeTuples"))
+            .await
+            .map_err(|e| AuthorizationFailure::new("write", e))
+    }
+
+    async fn delete_tuples(&self, tuples: &[Tuple]) -> Result<(), AuthorizationFailure> {
+        let keys: Vec<TupleKeyWithoutCondition> = tuples.iter().map(tuple_key).map(without_condition).collect();
+        self.client
+            .write(None, keys)
+            .instrument(tracing::info_span!("openfga.deleteTuples"))
+            .await
+            .map_err(|e| AuthorizationFailure::new("delete", e))
+    }
+
+    /// Not atomic: reads the tuples, then deletes them in chunks of [`MAX_TUPLES_PER_WRITE`]. Services run it
+    /// inside the database transaction that deletes the row, but OpenFGA and Postgres are separate systems: a
+    /// failure before any chunk is deleted rolls the row delete back, while a failure after some chunks leaves
+    /// the resource partly cleaned up until the (idempotent) delete is retried.
+    async fn delete_all_tuples_for(&self, resource: Resource) -> Result<(), AuthorizationFailure> {
+        let span = tracing::info_span!("openfga.deleteAllTuplesFor", openfga.object = %object(resource));
+        async {
+            // First the links pointing at the resource (its todos' parent_list). This is the large set, and
+            // none of it grants access to the resource itself.
+            if let Resource::TodoList(_) = resource {
+                let links = self
+                    .read_all(ReadRequestTupleKey {
+                        user: object(resource),
+                        relation: Relation::ParentList.name().to_owned(),
+                        object: format!("{}:", type_name(ResourceType::Todo)),
+                    })
+                    .await?;
+                self.delete_chunked(links).await?;
+            }
+            // Then the relations held on the resource, reached only once the links are gone, so a partial
+            // failure never removes the caller's own grant first.
+            let relations = self
+                .read_all(ReadRequestTupleKey {
+                    user: String::new(),
+                    relation: String::new(),
+                    object: object(resource),
+                })
+                .await?;
+            self.delete_chunked(relations).await
+        }
+        .instrument(span)
+        .await
+    }
+}
+
+fn type_name(resource_type: ResourceType) -> &'static str {
+    match resource_type {
+        ResourceType::TodoList => "todo_list",
+        ResourceType::Todo => "todo",
+    }
+}
+
+fn object(resource: Resource) -> String {
+    format!("{}:{}", type_name(resource.resource_type()), resource.id())
+}
+
+/// The OpenFGA user for `user_id`.
+///
+/// This trusts `user_id` to be a valid OpenFGA object id: no whitespace, `:` or `#`. The OAuth subject (a
+/// Discord snowflake) is; an identity provider with richer subjects needs them encoded first, or OpenFGA
+/// rejects the tuples.
+fn user(user_id: &str) -> String {
+    format!("user:{user_id}")
+}
+
+/// The OpenFGA key for a tuple.
+///
+/// A resource link isn't laid out like a user relation: `parent_list` is defined on `type todo` and points at
+/// a `todo_list`, so the child (the todo) is the object and the parent is the user:
+/// `todo:<child>#parent_list@todo_list:<parent>`. Swapped, the model rejects the tuple.
+fn tuple_key(tuple: &Tuple) -> TupleKey {
+    let (user, relation, object) = match tuple {
+        Tuple::User {
+            user_id,
+            relation,
+            resource,
+        } => (self::user(user_id), relation, self::object(*resource)),
+        Tuple::Resource {
+            child,
+            relation,
+            parent,
+        } => (self::object(*parent), relation, self::object(*child)),
+    };
+    TupleKey {
+        user,
+        relation: relation.name().to_owned(),
+        object,
+        condition: None,
+    }
+}
+
+fn without_condition(key: TupleKey) -> TupleKeyWithoutCondition {
+    TupleKeyWithoutCondition {
+        user: key.user,
+        relation: key.relation,
+        object: key.object,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parent_links_put_the_child_in_the_object() {
+        let list = Uuid::new_v4();
+        let todo = Uuid::new_v4();
+        let key = tuple_key(&Tuple::Resource {
+            child: Resource::Todo {
+                id: todo,
+                list_id: list,
+            },
+            relation: Relation::ParentList,
+            parent: Resource::TodoList(list),
+        });
+        assert_eq!(
+            (key.user, key.relation.as_str(), key.object),
+            (format!("todo_list:{list}"), "parent_list", format!("todo:{todo}"))
+        );
+    }
+
+    #[test]
+    fn user_relations_put_the_user_in_the_user() {
+        let list = Uuid::new_v4();
+        let key = tuple_key(&Tuple::User {
+            user_id: "1234".to_owned(),
+            relation: Relation::Owner,
+            resource: Resource::TodoList(list),
+        });
+        assert_eq!(
+            (key.user.as_str(), key.relation.as_str(), key.object),
+            ("user:1234", "owner", format!("todo_list:{list}"))
+        );
+    }
+}

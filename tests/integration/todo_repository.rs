@@ -7,7 +7,7 @@ use rust_service_template::todo::repository;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::support::{Test, TestDb, tests};
+use crate::support::{Test, TestContext, tests};
 use crate::todo_list_repository::{insert_list, page};
 
 pub fn tests() -> Vec<Test> {
@@ -35,10 +35,10 @@ async fn insert(pool: &PgPool, todo: &TodoForSave) -> Todo {
     repository::upsert(&mut conn, todo).await.expect("insert todo")
 }
 
-async fn upsert_inserts_then_updates_completion(db: TestDb) {
-    let list = insert_list(&db.pool, "Chores").await;
+async fn upsert_inserts_then_updates_completion(cx: TestContext) {
+    let list = insert_list(&cx.pool, "Chores").await;
     let new = new_todo(list.id, "Sweep", false);
-    let inserted = insert(&db.pool, &new).await;
+    let inserted = insert(&cx.pool, &new).await;
     assert_eq!(
         (inserted.name.as_str(), inserted.completed_at, inserted.todo_list_id),
         ("Sweep", None, list.id)
@@ -50,7 +50,7 @@ async fn upsert_inserts_then_updates_completion(db: TestDb) {
         completed_at: Some(completed_at),
         ..new
     };
-    let updated = insert(&db.pool, &change).await;
+    let updated = insert(&cx.pool, &change).await;
     assert_eq!(updated.name, "Sweep the porch");
     // Postgres stores microseconds.
     let stored = updated.completed_at.expect("completed");
@@ -63,19 +63,19 @@ async fn upsert_inserts_then_updates_completion(db: TestDb) {
     assert_eq!(updated.created_at, inserted.created_at);
 }
 
-async fn upsert_into_unknown_list_violates_a_constraint(db: TestDb) {
-    let mut conn = db.pool.acquire().await.expect("connection");
+async fn upsert_into_unknown_list_violates_a_constraint(cx: TestContext) {
+    let mut conn = cx.pool.acquire().await.expect("connection");
     let error = repository::upsert(&mut conn, &new_todo(Uuid::new_v4(), "Orphan", false))
         .await
         .expect_err("no such list");
     assert!(matches!(error, RepositoryError::ConstraintViolation(_)), "{error:?}");
 }
 
-async fn get_through_another_list_is_not_found(db: TestDb) {
-    let home = insert_list(&db.pool, "Home").await;
-    let work = insert_list(&db.pool, "Work").await;
-    let todo = insert(&db.pool, &new_todo(home.id, "Dishes", false)).await;
-    let mut conn = db.pool.acquire().await.expect("connection");
+async fn get_through_another_list_is_not_found(cx: TestContext) {
+    let home = insert_list(&cx.pool, "Home").await;
+    let work = insert_list(&cx.pool, "Work").await;
+    let todo = insert(&cx.pool, &new_todo(home.id, "Dishes", false)).await;
+    let mut conn = cx.pool.acquire().await.expect("connection");
 
     assert_eq!(
         repository::get(&mut conn, home.id, todo.id).await.expect("own list"),
@@ -87,11 +87,11 @@ async fn get_through_another_list_is_not_found(db: TestDb) {
     ));
 }
 
-async fn delete_through_another_list_is_not_found(db: TestDb) {
-    let home = insert_list(&db.pool, "Home").await;
-    let work = insert_list(&db.pool, "Work").await;
-    let todo = insert(&db.pool, &new_todo(home.id, "Dishes", false)).await;
-    let mut conn = db.pool.acquire().await.expect("connection");
+async fn delete_through_another_list_is_not_found(cx: TestContext) {
+    let home = insert_list(&cx.pool, "Home").await;
+    let work = insert_list(&cx.pool, "Work").await;
+    let todo = insert(&cx.pool, &new_todo(home.id, "Dishes", false)).await;
+    let mut conn = cx.pool.acquire().await.expect("connection");
 
     assert!(matches!(
         repository::delete(&mut conn, work.id, todo.id).await,
@@ -108,16 +108,16 @@ async fn delete_through_another_list_is_not_found(db: TestDb) {
     ));
 }
 
-async fn list_in_lists_filters_and_pages(db: TestDb) {
-    let home = insert_list(&db.pool, "Home").await;
-    let work = insert_list(&db.pool, "Work").await;
-    let other = insert_list(&db.pool, "Not requested").await;
-    insert(&db.pool, &new_todo(home.id, "home open", false)).await;
-    insert(&db.pool, &new_todo(work.id, "work done", true)).await;
-    insert(&db.pool, &new_todo(home.id, "home done", true)).await;
-    insert(&db.pool, &new_todo(other.id, "other open", false)).await;
+async fn list_in_lists_filters_and_pages(cx: TestContext) {
+    let home = insert_list(&cx.pool, "Home").await;
+    let work = insert_list(&cx.pool, "Work").await;
+    let other = insert_list(&cx.pool, "Not requested").await;
+    insert(&cx.pool, &new_todo(home.id, "home open", false)).await;
+    insert(&cx.pool, &new_todo(work.id, "work done", true)).await;
+    insert(&cx.pool, &new_todo(home.id, "home done", true)).await;
+    insert(&cx.pool, &new_todo(other.id, "other open", false)).await;
     let lists = [home.id, work.id];
-    let mut conn = db.pool.acquire().await.expect("connection");
+    let mut conn = cx.pool.acquire().await.expect("connection");
 
     let names = |todos: &[Todo]| todos.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
     let all = repository::list_in_lists(&mut conn, &lists, TodoFilter::default(), page(1, 20))

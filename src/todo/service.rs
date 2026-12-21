@@ -1,0 +1,256 @@
+//! Todo business logic and authorization.
+
+use std::sync::Arc;
+
+use chrono::Utc;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::domain::{Todo, TodoFilter, TodoForCreate, TodoForUpdate};
+use super::repository;
+use crate::core::authorization::{
+    AuthorizationFailure, AuthorizationService, CheckError, Forbidden, Permission, Relation, Resource, ResourceType,
+    Tuple,
+};
+use crate::core::database::begin_read_snapshot;
+use crate::core::page::{Page, PageRequest};
+use crate::core::repository::RepositoryError;
+use crate::core::service::Unexpected;
+use crate::core::validation::ValidationErrors;
+
+/// Why a todo operation failed.
+#[derive(Debug, thiserror::Error)]
+pub enum TodoError {
+    /// The todo doesn't exist in that list, or the user can't see it.
+    #[error("todo {0} not found")]
+    NotFound(Uuid),
+    /// The parent list doesn't exist, or the user can't see it.
+    #[error("todo list {0} not found")]
+    ListNotFound(Uuid),
+    #[error(transparent)]
+    Forbidden(Forbidden),
+    #[error(transparent)]
+    Invalid(#[from] ValidationErrors),
+    #[error(transparent)]
+    Unexpected(#[from] Unexpected),
+}
+
+impl TodoError {
+    /// Maps a failed check; `not_found` is what "no access" becomes.
+    fn from_check(error: CheckError, not_found: Self) -> Self {
+        match error {
+            CheckError::NotFound => not_found,
+            CheckError::Forbidden(forbidden) => Self::Forbidden(forbidden),
+            CheckError::Failed(failure) => Self::Unexpected(failure.into()),
+        }
+    }
+
+    fn from_repository(error: RepositoryError, id: Uuid) -> Self {
+        match error {
+            RepositoryError::NotFound => Self::NotFound(id),
+            error => Self::Unexpected(error.into()),
+        }
+    }
+}
+
+impl From<sqlx::Error> for TodoError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Unexpected(error.into())
+    }
+}
+
+impl From<AuthorizationFailure> for TodoError {
+    fn from(error: AuthorizationFailure) -> Self {
+        Self::Unexpected(error.into())
+    }
+}
+
+/// Todo operations, each on behalf of a user.
+///
+/// Operations on a list's collection (listing, creating) check the parent [`Resource::TodoList`]; operations
+/// on an existing todo check the [`Resource::Todo`], which inherits from its list. As in
+/// [`TodoListService`](crate::todo_list::service::TodoListService), checks run before the transaction and
+/// tuple writes inside it.
+#[derive(Debug, Clone)]
+pub struct TodoService {
+    pool: PgPool,
+    authorization: Arc<dyn AuthorizationService>,
+}
+
+impl TodoService {
+    #[must_use]
+    pub fn new(pool: PgPool, authorization: Arc<dyn AuthorizationService>) -> Self {
+        Self { pool, authorization }
+    }
+
+    /// A page of the todos in every list the user can read.
+    ///
+    /// # Errors
+    ///
+    /// [`TodoError::Unexpected`] only.
+    pub async fn list_all(
+        &self,
+        user_id: &str,
+        filter: TodoFilter,
+        page: PageRequest,
+    ) -> Result<Page<Todo>, TodoError> {
+        let list_ids = self
+            .authorization
+            .list_resource_ids(user_id, Permission::CanRead, ResourceType::TodoList)
+            .await?;
+        self.list_in_lists(&list_ids, filter, page).await
+    }
+
+    /// A page of one list's todos.
+    ///
+    /// # Errors
+    ///
+    /// `ListNotFound` or `Unexpected`.
+    pub async fn list_by_list(
+        &self,
+        user_id: &str,
+        list_id: Uuid,
+        filter: TodoFilter,
+        page: PageRequest,
+    ) -> Result<Page<Todo>, TodoError> {
+        self.check(
+            user_id,
+            Permission::CanRead,
+            Resource::TodoList(list_id),
+            TodoError::ListNotFound(list_id),
+        )
+        .await?;
+        self.list_in_lists(&[list_id], filter, page).await
+    }
+
+    /// A todo the user can read.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` or `Unexpected`.
+    pub async fn get(&self, user_id: &str, list_id: Uuid, id: Uuid) -> Result<Todo, TodoError> {
+        self.check(
+            user_id,
+            Permission::CanRead,
+            Resource::Todo { id, list_id },
+            TodoError::NotFound(id),
+        )
+        .await?;
+        let mut conn = self.pool.acquire().await?;
+        repository::get(&mut conn, list_id, id)
+            .await
+            .map_err(|e| TodoError::from_repository(e, id))
+    }
+
+    /// Adds a todo to a list, with its `parent_list` tuple written in the same transaction, so a failed tuple
+    /// write never leaves a todo nobody can reach. Requires `can_write` on the list.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid`, `ListNotFound`, `Forbidden` or `Unexpected`.
+    pub async fn create(&self, user_id: &str, list_id: Uuid, input: TodoForCreate) -> Result<Todo, TodoError> {
+        input.validate()?;
+        self.check(
+            user_id,
+            Permission::CanWrite,
+            Resource::TodoList(list_id),
+            TodoError::ListNotFound(list_id),
+        )
+        .await?;
+        let mut tx = self.pool.begin().await?;
+        let todo = repository::upsert(&mut tx, &input.into_save(list_id, user_id))
+            .await
+            .map_err(Unexpected::from)?;
+        self.authorization
+            .write_tuples(&[parent_link(todo.id, list_id)])
+            .await?;
+        tx.commit().await?;
+        Ok(todo)
+    }
+
+    /// Renames a todo and sets its completion. Requires `can_write`.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid`, `NotFound`, `Forbidden` or `Unexpected`.
+    pub async fn update(&self, user_id: &str, list_id: Uuid, input: TodoForUpdate) -> Result<Todo, TodoError> {
+        input.validate()?;
+        let id = input.id;
+        self.check(
+            user_id,
+            Permission::CanWrite,
+            Resource::Todo { id, list_id },
+            TodoError::NotFound(id),
+        )
+        .await?;
+        let mut tx = self.pool.begin().await?;
+        let current = repository::get_for_update(&mut tx, list_id, id)
+            .await
+            .map_err(|e| TodoError::from_repository(e, id))?;
+        let todo = repository::upsert(&mut tx, &current.into_save().apply(input, Utc::now()))
+            .await
+            .map_err(Unexpected::from)?;
+        tx.commit().await?;
+        Ok(todo)
+    }
+
+    /// Deletes a todo and its `parent_list` tuple in one transaction. Requires `can_delete`.
+    ///
+    /// This deletes the one tuple a todo has. If the model ever gives todos their own relations, switch to
+    /// [`AuthorizationService::delete_all_tuples_for`].
+    ///
+    /// # Errors
+    ///
+    /// `NotFound`, `Forbidden` or `Unexpected`.
+    pub async fn delete(&self, user_id: &str, list_id: Uuid, id: Uuid) -> Result<(), TodoError> {
+        self.check(
+            user_id,
+            Permission::CanDelete,
+            Resource::Todo { id, list_id },
+            TodoError::NotFound(id),
+        )
+        .await?;
+        let mut tx = self.pool.begin().await?;
+        repository::delete(&mut tx, list_id, id)
+            .await
+            .map_err(|e| TodoError::from_repository(e, id))?;
+        self.authorization.delete_tuples(&[parent_link(id, list_id)]).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn list_in_lists(
+        &self,
+        list_ids: &[Uuid],
+        filter: TodoFilter,
+        page: PageRequest,
+    ) -> Result<Page<Todo>, TodoError> {
+        let mut tx = begin_read_snapshot(&self.pool).await?;
+        let todos = repository::list_in_lists(&mut tx, list_ids, filter, page)
+            .await
+            .map_err(Unexpected::from)?;
+        tx.commit().await?;
+        Ok(todos)
+    }
+
+    async fn check(
+        &self,
+        user_id: &str,
+        permission: Permission,
+        resource: Resource,
+        not_found: TodoError,
+    ) -> Result<(), TodoError> {
+        self.authorization
+            .check(user_id, permission, resource)
+            .await
+            .map_err(|e| TodoError::from_check(e, not_found))
+    }
+}
+
+fn parent_link(id: Uuid, list_id: Uuid) -> Tuple {
+    Tuple::Resource {
+        child: Resource::Todo { id, list_id },
+        relation: Relation::ParentList,
+        parent: Resource::TodoList(list_id),
+    }
+}
