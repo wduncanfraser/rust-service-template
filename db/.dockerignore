@@ -1,0 +1,3 @@
+# Only migrations/ goes into the image.
+*
+!migrations/

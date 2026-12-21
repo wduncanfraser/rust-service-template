@@ -1,0 +1,28 @@
+# openapi-to-rust configuration. Run scripts/generate-api.sh (make generate-api), not the tool directly:
+# the script prepares the spec this file points at. Paths are relative to this file.
+[generator]
+spec_path = "../target/codegen/todo.yaml"
+output_dir = "src/generated"
+module_name = "todo_api"
+
+[features]
+enable_async_client = false
+
+[server]
+framework = "axum"
+operations = [
+  "listTodos",
+  "listTodoLists",
+  "createTodoList",
+  "getTodoList",
+  "updateTodoList",
+  "deleteTodoList",
+  "listTodosInList",
+  "createTodoInList",
+  "getTodoInList",
+  "updateTodoInList",
+  "deleteTodoInList",
+]
+
+[server.validation]
+enabled = true

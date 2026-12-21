@@ -1,0 +1,5 @@
+# The Rust toolchain for local builds, CI and the Docker build. Dependabot (rust-toolchain) updates it.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

@@ -1,0 +1,10 @@
+# Pins the code-generation tools, so Dependabot can update them. Never built: scripts/generate-api.sh
+# reads the version below and installs that exact release into .tools/.
+[package]
+name = "tools"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+openapi-to-rust = "=0.26.0"

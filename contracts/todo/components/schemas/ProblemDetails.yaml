@@ -1,0 +1,34 @@
+---
+type: object
+description: RFC 9457 compliant error response
+required:
+- type
+- title
+- status
+- detail
+- instance
+properties:
+  type:
+    type: string
+    format: uri-reference
+    description: URI reference identifying the problem type.
+  title:
+    type: string
+    description: A short, human-readable summary of the problem type.
+  status:
+    type: integer
+    description: HTTP status code for this error occurrence.
+  detail:
+    type: string
+    description: Explanation specific to this occurrence of the problem.
+  instance:
+    type: string
+    format: uri-reference
+    description: URI reference identifying the specific occurrence of the problem.
+  errors:
+    type: object
+    description: Field-level validation errors, keyed by field path with a list of messages per field.
+    additionalProperties:
+      type: array
+      items:
+        type: string

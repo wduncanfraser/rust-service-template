@@ -1,0 +1,242 @@
+---
+name: Delivery
+
+on:
+  push:
+    branches:
+    - main
+  pull_request:
+
+jobs:
+  lint-yaml:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Run yamllint
+      uses: reviewdog/action-yamllint@c2f70e76ff679ce6e071b134b5f4979678951fad # v1.26.3
+      with:
+        github_token: ${{ secrets.GITHUB_TOKEN }}
+        reporter: github-pr-review
+        fail_level: warning
+        filter_mode: file
+        level: warning
+
+  lint-github-actions:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Run actionlint
+      uses: reviewdog/action-actionlint@baca625080939c679f32b67cc19d618524b0adc2 # v1.85.2
+      with:
+        github_token: ${{ secrets.GITHUB_TOKEN }}
+        reporter: github-pr-review
+        fail_level: warning
+        level: warning
+
+  lint-image-pins:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Check image tags match compose.yaml and the Dockerfiles
+      run: scripts/check-image-pins.sh
+
+  lint-api:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Lint API contracts
+      run: docker run --rm -v "$PWD":/spec redocly/cli lint --format=github-actions
+
+  lint-rust:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Cache Rust build
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+    # rustup installs the toolchain pinned in rust-toolchain.toml, with clippy and rustfmt.
+    - name: Run rustfmt and clippy
+      run: make lint
+
+  test:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Cache Rust build
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+    - name: Run tests
+      run: make test
+
+  api-codegen:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Bundle API contracts
+      run: ./contracts/build.sh
+
+    # scripts/generate-api.sh installs the openapi-to-rust release pinned in tools/Cargo.toml into
+    # .tools/; caching it by that file skips the install until the pin changes.
+    - name: Cache code-generation tools
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .tools
+        key: tools-${{ runner.os }}-${{ hashFiles('tools/Cargo.toml', 'rust-toolchain.toml') }}
+
+    - name: Generate API
+      run: make generate-api
+
+    - name: Check for uncommitted changes
+      run: git diff --exit-code
+
+  db-codegen:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    # Images here aren't tracked by Dependabot: keep them in step with compose.yaml.
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: admin
+        ports:
+        - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    # db/dev/init-db.sh cannot be mounted via the service container's volumes: field because
+    # service containers start before actions/checkout runs, so the workspace file doesn't
+    # exist yet and Docker creates a directory at the mount path instead of a file.
+    - name: Create todo role and database
+      run: |
+        psql -h localhost -U postgres -c "CREATE USER todo WITH PASSWORD 'todo';"
+        psql -h localhost -U postgres -c "CREATE DATABASE todo WITH OWNER todo;"
+      env:
+        PGPASSWORD: admin
+
+    # Re-dumps db/schema.sql, so a migration committed without its schema dump shows up as a diff.
+    # Runs the migrations image (db/Dockerfile) with the working tree's db/ mounted and the schema
+    # dump re-enabled.
+    - name: Run database migrations
+      run: |
+        docker build -t migrations db
+        docker run --rm --network host --user 0 \
+          -v "$PWD/db":/db \
+          -e DATABASE_URL="postgres://postgres:admin@localhost:5432/todo?sslmode=disable" \
+          -e DBMATE_NO_DUMP_SCHEMA=false \
+          migrations up
+
+    - name: Check for uncommitted changes
+      # -I ignores hunks where all changed lines match the pattern.
+      # db/schema.sql contains pg_dump/database version comments that vary by environment.
+      run: git diff --exit-code -I '-- Dumped (from database|by pg_dump) version'
+
+  docker-build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write   # upload SARIF to GitHub Security tab
+      actions: read            # required by upload-sarif on private repos
+    # The service and migrations images build and scan in parallel.
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [service, migrations]
+        include:
+        - image: service
+          context: .
+          tag: rust-service-template:latest
+          # Code scanning categories follow trivy/<image>, the same in every template.
+          sarif-category: trivy/service
+        - image: migrations
+          context: db
+          tag: rust-service-template-migrations:latest
+          sarif-category: trivy/migrations
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Build
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: ${{ matrix.context }}
+        push: false
+        load: true             # export to local daemon so Trivy can scan it
+        tags: ${{ matrix.tag }}
+
+    - name: Scan image
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      continue-on-error: true
+      with:
+        image-ref: ${{ matrix.tag }}
+        format: sarif
+        output: trivy-results.sarif
+        # Every severity, fixed or not, goes to code scanning (SARIF output ignores a severity filter
+        # anyway); filter and dismiss there. Trivy scans the final image only: what ships.
+
+    - name: Upload SARIF to GitHub Security tab
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      if: always()
+      with:
+        sarif_file: trivy-results.sarif
+        category: ${{ matrix.sarif-category }}
+
+  required-pr-checks:
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    needs:
+    - lint-yaml
+    - lint-github-actions
+    - lint-image-pins
+    - lint-api
+    - lint-rust
+    - test
+    - api-codegen
+    - db-codegen
+    - docker-build
+    permissions: {}
+
+    steps:
+    - name: Verify all checks passed or were skipped
+      env:
+        RESULTS: ${{ join(needs.*.result, ',') }}
+      run: |
+        if [[ "$RESULTS" =~ (failure|cancelled) ]]; then
+          echo "One or more required checks failed or were cancelled"
+          exit 1
+        fi
+        echo "All required checks passed or were skipped"

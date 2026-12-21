@@ -1,0 +1,44 @@
+---
+version: 2
+updates:
+- package-ecosystem: "github-actions"
+  directory: "/"
+  schedule:
+    interval: "weekly"
+    day: "saturday"
+    time: "08:00"
+    timezone: "America/Chicago"
+- package-ecosystem: "cargo"
+  directories:
+  - "/"
+  - "/tools"  # openapi-to-rust
+  schedule:
+    interval: "weekly"
+    day: "saturday"
+    time: "08:00"
+    timezone: "America/Chicago"
+  open-pull-requests-limit: 20
+- package-ecosystem: "rust-toolchain"
+  directory: "/"
+  schedule:
+    interval: "weekly"
+    day: "saturday"
+    time: "08:00"
+    timezone: "America/Chicago"
+- package-ecosystem: "docker"
+  directories:
+  - "/"
+  - "/db"
+  - "/fga/provision"
+  schedule:
+    interval: "weekly"
+    day: "saturday"
+    time: "08:00"
+    timezone: "America/Chicago"
+- package-ecosystem: "docker-compose"
+  directory: "/"
+  schedule:
+    interval: "weekly"
+    day: "saturday"
+    time: "08:00"
+    timezone: "America/Chicago"

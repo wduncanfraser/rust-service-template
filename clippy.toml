@@ -1,0 +1,2 @@
+# Product names that clippy's doc_markdown lint would otherwise want in backticks. ".." keeps the defaults.
+doc-valid-idents = ["OpenAPI", "OpenFGA", "PostgreSQL", "OpenTelemetry", ".."]

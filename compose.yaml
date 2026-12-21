@@ -1,0 +1,135 @@
+---
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    cpus: 2
+    mem_limit: 256m
+    env_file:
+    - path: .env
+      required: false
+    environment:
+      DATABASE_URL: postgres://db:5432/todo?sslmode=disable
+      DATABASE_POOLSIZE: 10
+      REDIS_HOST: valkey
+      OPENFGA_APIURL: http://openfga:8080
+      AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL: http://localhost:80/
+    ports:
+    - "8080:8080"
+    networks:
+    - rust-service-template
+    depends_on:
+      db:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      dbmate:
+        condition: service_completed_successfully
+      fga-provision:
+        condition: service_completed_successfully
+
+  # One-shot: create/upgrade OpenFGA's schema in the openfga database. Idempotent, safe every up.
+  openfga-migrate:
+    image: openfga/openfga:v1.23.1
+    command: migrate
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: postgres://openfga:openfga@db:5432/openfga?sslmode=disable
+    networks:
+    - rust-service-template
+    depends_on:
+      db:
+        condition: service_healthy
+
+  openfga:
+    image: openfga/openfga:v1.23.1
+    command: run
+    restart: unless-stopped
+    # Persist to the shared Postgres instance (openfga database) so stores/models/tuples survive
+    # `docker compose down`/`up`. The openfga database is created by db/dev/init-db.sh.
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: postgres://openfga:openfga@db:5432/openfga?sslmode=disable
+    ports:
+    - "8081:8080"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/grpc_health_probe", "-addr=:8081"]
+      interval: 1s
+      timeout: 5s
+      retries: 10
+    networks:
+    - rust-service-template
+    depends_on:
+      db:
+        condition: service_healthy
+      openfga-migrate:
+        condition: service_completed_successfully
+
+  # Idempotent: creates the "todo" store + model only if it doesn't already exist (see fga/provision).
+  fga-provision:
+    build: ./fga/provision
+    volumes:
+    - ./fga:/model
+    networks:
+    - rust-service-template
+    depends_on:
+      openfga:
+        condition: service_healthy
+
+  dbmate:
+    # The migrations image (db/Dockerfile), with development overrides: mount the working tree's
+    # db/ so new migrations apply without a rebuild, and write db/schema.sql back after migrating
+    # (as root, since the image's non-root user can't write to the bind mount).
+    build: ./db
+    user: "0"
+    command: --wait --wait-timeout 10s migrate --strict --verbose
+    environment:
+      DATABASE_URL: postgresql://db:5432/todo?sslmode=disable
+      PGUSER: postgres
+      PGPASSWORD: admin
+      DBMATE_NO_DUMP_SCHEMA: "false"
+    volumes:
+    - ./db:/db
+    networks:
+    - rust-service-template
+    depends_on:
+    - db
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: admin
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 1s
+    ports:
+    - "5432:5432"
+    networks:
+    - rust-service-template
+    volumes:
+    - ./db/dev/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh
+    - db_data:/var/lib/postgresql
+
+  valkey:
+    image: valkey/valkey:8.1-alpine
+    restart: unless-stopped
+    environment:
+      VALKEY_EXTRA_FLAGS: --requirepass valkey
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a valkey ping | grep PONG"]
+      interval: 1s
+    ports:
+    - "6379:6379"
+    networks:
+    - rust-service-template
+    volumes:
+    - valkey_data:/data
+
+volumes:
+  db_data:
+  valkey_data:
+
+networks:
+  rust-service-template:
+    name: rust-service-template

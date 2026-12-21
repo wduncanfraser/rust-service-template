@@ -1,0 +1,50 @@
+---
+name: Dependabot Fixups
+
+on: pull_request
+
+permissions:
+  contents: read
+
+# Dependabot bumps image tags in compose.yaml and the Dockerfiles but not the copies in the integration
+# tests and workflows. This workflow syncs those copies on Dependabot PRs and pushes the result back to
+# the PR branch, so CI tests the new image.
+jobs:
+  fixups:
+    # Only run for Dependabot PRs; other PRs run scripts/check-image-pins.sh --fix locally.
+    if: ${{ github.actor == 'dependabot[bot]' }}
+    runs-on: ubuntu-24.04
+    env:
+      # A token (stored as a Dependabot secret) rather than the default GITHUB_TOKEN: a push
+      # authenticated with GITHUB_TOKEN does not re-trigger the Delivery workflow, so the required PR
+      # checks would never re-run against the fixed-up commit. Needs contents: write on this repo.
+      PUSH_TOKEN: ${{ secrets.DEPENDABOT_PUSH_TOKEN }}
+
+    steps:
+    - name: Check for push token
+      if: ${{ env.PUSH_TOKEN == '' }}
+      run: |
+        echo "::warning::DEPENDABOT_PUSH_TOKEN is not set (Settings → Secrets → Dependabot); skipping fixups."
+
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      if: ${{ env.PUSH_TOKEN != '' }}
+      with:
+        ref: ${{ github.head_ref }}
+        token: ${{ env.PUSH_TOKEN }}
+
+    - name: Sync pinned image tags
+      if: ${{ env.PUSH_TOKEN != '' }}
+      run: scripts/check-image-pins.sh --fix
+
+    - name: Commit and push changes
+      if: ${{ env.PUSH_TOKEN != '' }}
+      run: |
+        if git diff --quiet; then
+          echo "Image pins already up to date; nothing to commit."
+          exit 0
+        fi
+        git config user.name "dependabot[bot]"
+        git config user.email "49699333+dependabot[bot]@users.noreply.github.com"
+        git add -u
+        git commit -m "Sync image pins"
+        git push

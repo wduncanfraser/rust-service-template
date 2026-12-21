@@ -1,0 +1,31 @@
+---
+openapi: 3.0.3
+info:
+  version: 0.1.0
+  title: Todo
+  description: Todo API for the service templates
+security:
+- SessionCookie: []
+servers:
+- url: http://localhost:8080/api/v1
+  description: Local Development server
+paths:
+  /todos:
+    $ref: paths/todos.yaml
+  /todo-lists:
+    $ref: paths/todo-lists.yaml
+  /todo-lists/{list-id}:
+    $ref: paths/todo-lists_{list-id}.yaml
+  /todo-lists/{list-id}/todos:
+    $ref: paths/todo-lists_{list-id}_todos.yaml
+  /todo-lists/{list-id}/todos/{todo-id}:
+    $ref: paths/todo-lists_{list-id}_todos_{todo-id}.yaml
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: example-cookie-id
+      description: |-
+        Session cookie set after completing Discord OAuth 2.0 authentication.
+        Obtain a session by completing the OAuth flow at /login.

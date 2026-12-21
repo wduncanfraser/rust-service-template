@@ -1,0 +1,8 @@
+# Only what `cargo build --bin rust-service-template` needs is sent to the build context.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!src/
+!api/Cargo.toml
+!api/src/
