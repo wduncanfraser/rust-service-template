@@ -1,0 +1,5 @@
+[env]
+# The sqlx macros check queries against .sqlx/, never a live database, so builds work anywhere and
+# DATABASE_URL (the service's own setting, without credentials) never reaches them. After changing a
+# query, regenerate the cache with `make generate-db`.
+SQLX_OFFLINE = "true"

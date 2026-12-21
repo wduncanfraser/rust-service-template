@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FROM todo\n         WHERE todo_list_id = ANY($1) AND ($2::bool IS NULL OR (completed_at IS NOT NULL) = $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2d55f01adf74c95a3729da5656eb8d5901c31f47e2193d978a0fe7eb8682088d"
+}

@@ -1,13 +1,19 @@
 # Developer tasks. The Rust toolchain is pinned in rust-toolchain.toml; code-generation tools are
 # pinned in tools/Cargo.toml and installed into .tools/ on first use.
 
-.PHONY: build test lint lint-fix generate-api contracts-lint contracts-build run
+.PHONY: build test test-integration test-all lint lint-fix generate generate-api generate-db \
+	contracts-lint contracts-build run
 
 build: ## Compile the workspace
 	cargo build --workspace --all-targets
 
 test: ## Unit tests
-	cargo test --workspace
+	cargo test --workspace --lib --bins
+
+test-integration: ## Integration tests (Docker required: Postgres via Testcontainers)
+	cargo test --test integration
+
+test-all: test test-integration
 
 lint: ## Formatting and static analysis
 	cargo fmt --all --check
@@ -17,8 +23,13 @@ lint-fix: ## Format, and apply clippy's suggested fixes
 	cargo fmt --all
 	cargo clippy --workspace --all-targets --fix --allow-dirty -- -D warnings
 
+generate: generate-api generate-db ## Regenerate all generated code
+
 generate-api: ## Regenerate api/src/generated from api/openapi/todo.yaml
 	scripts/generate-api.sh
+
+generate-db: ## Regenerate .sqlx/ (needs a migrated database: docker compose up db dbmate)
+	scripts/prepare-queries.sh
 
 contracts-lint: ## Lint the OpenAPI contracts (Docker)
 	./contracts/lint.sh
