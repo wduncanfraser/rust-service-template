@@ -85,8 +85,13 @@ jobs:
     - name: Cache Rust build
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-    - name: Run tests
+    - name: Run unit tests
       run: make test
+
+    # Integration tests start Postgres with Testcontainers and build the migrations image; the runner
+    # has Docker.
+    - name: Run integration tests
+      run: make test-integration
 
   api-codegen:
     runs-on: ubuntu-24.04
@@ -105,7 +110,7 @@ jobs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .tools
-        key: tools-${{ runner.os }}-${{ hashFiles('tools/Cargo.toml', 'rust-toolchain.toml') }}
+        key: tools-api-${{ runner.os }}-${{ hashFiles('tools/Cargo.toml', 'rust-toolchain.toml') }}
 
     - name: Generate API
       run: make generate-api
@@ -156,6 +161,22 @@ jobs:
           -e DATABASE_URL="postgres://postgres:admin@localhost:5432/todo?sslmode=disable" \
           -e DBMATE_NO_DUMP_SCHEMA=false \
           migrations up
+
+    - name: Cache Rust build
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+    # scripts/prepare-queries.sh installs the sqlx-cli release pinned in tools/Cargo.toml into .tools/.
+    - name: Cache code-generation tools
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .tools
+        key: tools-db-${{ runner.os }}-${{ hashFiles('tools/Cargo.toml', 'rust-toolchain.toml') }}
+
+    # Checks every query against the migrated schema and fails if .sqlx/ is out of date.
+    - name: Check the sqlx query cache
+      run: scripts/prepare-queries.sh --check
+      env:
+        DATABASE_URL: postgres://todo:todo@localhost:5432/todo
 
     - name: Check for uncommitted changes
       # -I ignores hunks where all changed lines match the pattern.

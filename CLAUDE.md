@@ -7,13 +7,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 make build             # cargo build --workspace --all-targets
 make test              # unit tests
+make test-integration  # integration tests (Docker; Testcontainers)
 make lint              # rustfmt --check + clippy -D warnings (what CI runs)
 make lint-fix          # format + apply clippy fixes
 make generate-api      # regenerate api/src/generated from api/openapi/todo.yaml
+make generate-db       # regenerate .sqlx/ (needs `docker compose up db dbmate`)
 make contracts-lint    # lint contracts/ (Docker)
 make contracts-build   # bundle contracts/ → api/openapi/todo.yaml (Docker)
 make run               # run the service on :8080
-cargo test config::    # tests in one module
+cargo test config::    # unit tests in one module
+cargo test --test integration todo_repository  # integration tests in one module
 scripts/check-image-pins.sh  # image tags in tests/workflows match compose.yaml and Dockerfiles (--fix to sync)
 ```
 
@@ -46,6 +49,9 @@ Cargo workspace:
   - `config.rs`: environment variables with defaults; `Config::from_lookup` for tests.
   - `app.rs`: the router; API routes are nested under `API_BASE_PATH` (`/api/v1`).
   - `api.rs`: the `NotImplemented` placeholder for every operation, to be replaced by feature modules.
+  - `core/`: `database` (pool, `begin_read_snapshot`), `page` (`PageRequest`, `Page<T>`), `repository`
+    (`RepositoryError`/`RepositoryResult`, `expect_one`, `set_local_lock_timeout`).
+  - `todo_list/`, `todo/`: feature modules, each with `domain` (stored type + `...ForSave`) and `repository`.
 
 ### Code generation
 
@@ -57,16 +63,41 @@ fails on any diff. When the generator's `REQUIRED_DEPS.toml` changes, update `ap
 Generated trait methods get only parsed parameters, not the request: per-request context such as the authenticated
 user must come from middleware (planned: a `tokio::task_local!`).
 
+### Data layer (sqlx)
+
+- Repository functions are free async functions taking `&mut PgConnection` (pool connection or `&mut *tx`); row-locking
+  ones (`get_for_update`) take `&mut PgTransaction`, so locking outside a transaction doesn't compile.
+- Return `RepositoryResult<T>`; `From<sqlx::Error>` classifies SQLSTATE 55P03 as `LockTimeout` and class 23 as
+  `ConstraintViolation`. Use `.fetch_optional(..).ok_or(RepositoryError::NotFound)` for single rows and `expect_one`
+  for updates/deletes.
+- Every query is a checked macro (`query!`, `query_as!`, `query_scalar!`) mapping straight into domain types: no
+  row structs or mappers. Builds use `.sqlx/` only (`SQLX_OFFLINE=true` in `.cargo/config.toml`). After changing a
+  query or migration: `docker compose up db dbmate`, then `make generate-db`, and commit `.sqlx/`. A `query!` with
+  output columns has no `.execute()` in sqlx 0.9: use `query_scalar!(..).fetch_one`.
+- Paged listings (count + page) must run inside `core::database::begin_read_snapshot` (REPEATABLE READ READ ONLY);
+  under READ COMMITTED the total can disagree with the rows.
+- Todo queries always match `id AND todo_list_id` (security invariant; see `todo/repository.rs`).
+- Runtime-built SQL needs `sqlx::AssertSqlSafe` (sqlx 0.9 `SqlSafeStr`); avoid it outside tests.
+
+### Testing
+
+- Unit tests: `#[cfg(test)]` modules next to the code.
+- Integration tests: `tests/integration/`, one binary with `harness = false` (libtest-mimic). `main` starts Postgres
+  once (`support::TestEnv`), migrates the `todo_template` database with the migrations image, and gives each test a
+  fresh clone (`TestDb { pool }`, connected as `todo`). Tests run in parallel. Register a test by adding the
+  `async fn name(db: TestDb)` to its module's `tests![...]`. Image tags in `support.rs` must match `compose.yaml`
+  (`scripts/check-image-pins.sh`).
+
 ### Database Migrations
 
 Managed by [dbmate](https://github.com/amacneil/dbmate). Migration files in `db/migrations/`, schema dump in
 `db/schema.sql`. `db/Dockerfile` is the migrations image (dbmate + baked-in migrations, non-root, no schema dump), used
-by compose (with dev overrides) and CI. Its `FROM` is the only dbmate pin.
+by compose (with dev overrides), CI and the integration tests. Its `FROM` is the only dbmate pin.
 
 ### Image pins
 
 Image tags live in `compose.yaml` and the Dockerfiles (Dependabot-tracked) and are copied into workflow `services:`
-(and, later, integration tests under `tests/`). `scripts/check-image-pins.sh` fails CI if a copy differs; `--fix`
+and the integration tests (`tests/integration/support.rs`). `scripts/check-image-pins.sh` fails CI if a copy differs; `--fix`
 rewrites the copies. Change an image tag in `compose.yaml`/the Dockerfile first, then run the script with `--fix`.
 
 ## Style

@@ -6,6 +6,7 @@ use std::time::Duration;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub server: Server,
+    pub database: Database,
     /// `LOG_LEVEL`: minimum log level (`trace`, `debug`, `info`, `warn` or `error`). Default `INFO`.
     pub log_level: String,
 }
@@ -18,6 +19,37 @@ pub struct Server {
     /// `SERVER_SHUTDOWN_TIMEOUT`: how long in-flight requests may run after a shutdown signal, as a
     /// duration such as `15s`. Default `15s`.
     pub shutdown_timeout: Duration,
+}
+
+/// Postgres connection settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Database {
+    /// `DATABASE_URL`, without credentials. Default `postgres://localhost:5432/todo?sslmode=disable`.
+    pub url: String,
+    /// `DATABASE_USER`. Default `todo`.
+    pub user: String,
+    /// `DATABASE_PASSWORD`. Default `todo`.
+    pub password: Secret,
+    /// `DATABASE_POOLSIZE`: maximum pool connections. Default `10`.
+    pub pool_size: u32,
+}
+
+/// A configuration value that must not appear in logs: `Debug` prints `***`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    /// The secret value.
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
 }
 
 /// A variable is set to a value that can't be parsed.
@@ -54,9 +86,26 @@ impl Config {
                     humantime::parse_duration(v).map_err(|e| e.to_string())
                 })?,
             },
-            log_level: lookup("LOG_LEVEL").unwrap_or_else(|| "INFO".to_owned()),
+            database: Database {
+                url: string(
+                    &lookup,
+                    "DATABASE_URL",
+                    "postgres://localhost:5432/todo?sslmode=disable",
+                ),
+                user: string(&lookup, "DATABASE_USER", "todo"),
+                password: Secret(string(&lookup, "DATABASE_PASSWORD", "todo")),
+                pool_size: var(&lookup, "DATABASE_POOLSIZE", "10", |v| {
+                    v.parse().map_err(|e| format!("{e}"))
+                })?,
+            },
+            log_level: string(&lookup, "LOG_LEVEL", "INFO"),
         })
     }
+}
+
+/// The variable `name`, or `default` when it is unset.
+fn string(lookup: &impl Fn(&str) -> Option<String>, name: &str, default: &str) -> String {
+    lookup(name).unwrap_or_else(|| default.to_owned())
 }
 
 /// Parses the variable `name`, or `default` when it is unset.
@@ -86,6 +135,18 @@ mod tests {
         assert_eq!(config.server.port, 8080);
         assert_eq!(config.server.shutdown_timeout, Duration::from_secs(15));
         assert_eq!(config.log_level, "INFO");
+        assert_eq!(config.database.url, "postgres://localhost:5432/todo?sslmode=disable");
+        assert_eq!(config.database.user, "todo");
+        assert_eq!(config.database.password.expose(), "todo");
+        assert_eq!(config.database.pool_size, 10);
+    }
+
+    #[test]
+    fn debug_output_hides_the_password() {
+        let config = config(&[("DATABASE_PASSWORD", "hunter2")]).expect("valid");
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("hunter2"), "{debug}");
+        assert!(debug.contains("password: ***"), "{debug}");
     }
 
     #[test]
