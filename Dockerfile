@@ -1,5 +1,6 @@
 # Stage 1: build a release binary. The Debian release (trixie) matches the runtime image's glibc.
 # rust-toolchain.toml selects the compiler: when it's ahead of this image, rustup installs it here.
+# Queries are checked against the committed .sqlx/ cache, so the build needs no database.
 FROM rust:1.100.1-slim-trixie AS build
 WORKDIR /src
 COPY . .

@@ -10,13 +10,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-version=$(sed -nE 's/^openapi-to-rust = "=([^"]+)"$/\1/p' tools/Cargo.toml)
-[[ -n "$version" ]] || { echo "No exact openapi-to-rust version in tools/Cargo.toml" >&2; exit 1; }
-bin=.tools/bin/openapi-to-rust
-if [[ "$("$bin" --version 2>/dev/null)" != "openapi-to-rust $version" ]]; then
-  echo "Installing openapi-to-rust $version into .tools/"
-  cargo install --locked --quiet openapi-to-rust --version "$version" --root .tools
-fi
+bin=$(scripts/install-tool.sh openapi-to-rust openapi-to-rust --locked)
 
 mkdir -p target/codegen
 sed -E \

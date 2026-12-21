@@ -3,9 +3,9 @@
 A Rust web service template with an API-first (OpenAPI) design. The example domain is a small Todo API (todo lists,
 and todos within them).
 
-> **Status: scaffold.** The workspace, code generation, configuration, container and CI are in place. Every API
-> operation currently answers **501 Not Implemented**; persistence, authentication, authorization and observability
-> come next.
+> **Status: in progress.** The workspace, code generation, configuration, container, CI and the data layer
+> (repositories, with integration tests) are in place. Every API operation still answers **501 Not Implemented**:
+> services, authentication, authorization and observability come next.
 
 This template has Kotlin and Go siblings that serve the same API on the same schema. See
 [docs/kotlin-parity.md](docs/kotlin-parity.md) if you maintain them; delete that file if you don't.
@@ -15,8 +15,12 @@ This template has Kotlin and Go siblings that serve the same API on the same sch
 - **HTTP:** [axum](https://github.com/tokio-rs/axum) 0.8 on Tokio.
 - **API code generation:** [openapi-to-rust](https://github.com/gpu-cli/openapi-to-rust) generates the request and
   response types, one trait per tag, and an axum router that validates requests against the spec.
+- **Database:** PostgreSQL through [sqlx](https://github.com/launchbadge/sqlx), with every query checked against the
+  schema at compile time.
 - **Migrations:** [dbmate](https://github.com/amacneil/dbmate), shipped as a migrations image (`db/Dockerfile`).
 - **Logging:** `tracing` with JSON output.
+- **Tests:** unit tests next to the code; integration tests against real containers with
+  [testcontainers](https://github.com/testcontainers/testcontainers-rs).
 - **Toolchain:** Rust 1.100.1, pinned in `rust-toolchain.toml`.
 
 ## Layout
@@ -24,7 +28,11 @@ This template has Kotlin and Go siblings that serve the same API on the same sch
 ```text
 api/                  todo-api crate: code generated from the spec (never edit api/src/generated/)
   openapi/todo.yaml   the bundled spec, built from contracts/
-src/                  the service: config, router, API implementations
+src/                  the service
+  core/               shared building blocks: connection pool, paging, repository errors
+  todo_list/, todo/   feature modules: domain types and repositories
+.sqlx/                cached query metadata the sqlx macros check against (generated; commit it)
+tests/integration/    integration tests (Docker)
 contracts/            OpenAPI source (multi-file)
 db/                   migrations, schema dump, migrations image
 fga/                  OpenFGA authorization model and provisioner
@@ -40,6 +48,10 @@ Environment variables; unset ones take the defaults.
 |---|---|---|
 | `SERVER_PORT` | `8080` | Listen port |
 | `SERVER_SHUTDOWN_TIMEOUT` | `15s` | How long in-flight requests may finish after SIGTERM or Ctrl-C |
+| `DATABASE_URL` | `postgres://localhost:5432/todo?sslmode=disable` | Postgres URL, without credentials |
+| `DATABASE_USER` | `todo` | Database role |
+| `DATABASE_PASSWORD` | `todo` | Its password (never logged) |
+| `DATABASE_POOLSIZE` | `10` | Maximum pool connections |
 | `LOG_LEVEL` | `INFO` | Minimum log level, or a `tracing` filter such as `info,tower_http=debug` |
 
 ## Running Locally
@@ -56,17 +68,29 @@ The service listens on `http://localhost:8080`; the API is under `/api/v1`.
 ```bash
 make build             # compile the workspace
 make test              # unit tests
+make test-integration  # integration tests (Docker: Postgres via Testcontainers)
 make lint              # rustfmt check + clippy with warnings as errors (make lint-fix to apply fixes)
 make generate-api      # regenerate api/src/generated from api/openapi/todo.yaml
+make generate-db       # regenerate .sqlx/ (needs a migrated database: docker compose up db dbmate)
 make contracts-lint    # lint contracts/ (Docker)
 make contracts-build   # bundle contracts/ → api/openapi/todo.yaml (Docker)
-cargo test config::    # tests in one module
+cargo test config::    # unit tests in one module
+cargo test --test integration todo_repository   # integration tests in one module
 ```
 
 ## Code Generation
 
-Generated code is committed, and CI fails if it drifts. Edit `contracts/todo/`, then run `make contracts-build`
-followed by `make generate-api`. Never edit `api/openapi/todo.yaml` or `api/src/generated/`.
+Generated code is committed, and CI fails if it drifts.
+
+- **API.** Edit `contracts/todo/`, then run `make contracts-build` followed by `make generate-api`. Never edit
+  `api/openapi/todo.yaml` or `api/src/generated/`.
+- **Queries.** After adding or changing a query, or adding a migration, start a migrated database
+  (`docker compose up db dbmate`) and run `make generate-db`. It rewrites `.sqlx/`, the query metadata the sqlx macros
+  check queries against. Builds always use that cache (`SQLX_OFFLINE` in `.cargo/config.toml`), never a live database,
+  so a query missing from it fails to compile. Applying migrations with dbmate also re-dumps `db/schema.sql`; commit
+  that too.
+
+### API code
 
 `make generate-api` runs `scripts/generate-api.sh`, which:
 
@@ -98,11 +122,47 @@ creates the database), runs as a non-root user, and skips the schema dump. Compo
 `FROM` line is the only place the dbmate image version is pinned. Compose overrides it for development: it mounts the
 working tree's `db/` and writes `db/schema.sql` back after migrating.
 
+## Data Layer
+
+Each feature module has a `domain` module (the stored types, and what the repository writes) and a `repository`
+module of async functions, one per query:
+
+- **Connections.** A repository function takes a `&mut PgConnection`: a pooled connection, or `&mut *tx` inside a
+  transaction. The service decides the transaction boundary. Functions that lock rows take a `&mut PgTransaction`
+  instead, since a row lock outside a transaction ends at once.
+- **Errors.** Every function returns `RepositoryResult<T>`. `RepositoryError` separates a missing row (`NotFound`), a
+  constraint violation (a foreign key, for example), a lock timeout, a statement that changed more rows than expected,
+  and any other database failure.
+- **Locking.** `get_for_update` reads a row `FOR UPDATE` under a `SET LOCAL lock_timeout` of 5 seconds, so a contended
+  lock becomes `RepositoryError::LockTimeout` instead of holding a pooled connection indefinitely.
+- **Paged listings** run a count query and a page query. Run them in `core::database::begin_read_snapshot`, a
+  `REPEATABLE READ READ ONLY` transaction: under Postgres's default isolation each statement takes a new snapshot, so a
+  concurrent write could make the total disagree with the rows.
+- **Static queries.** Every query is a `query!`/`query_as!` macro, checked at compile time. Optional filters are
+  nullable parameters (`$2::bool IS NULL OR ...`); for a search with many optional criteria, build the query with
+  `sqlx::QueryBuilder`, which is checked only at run time.
+- **Todos are always matched on their id and their list id.** Authorization resolves a todo's permissions through its
+  real parent list, whatever list id the URL names, so this match is what stops acting on a permitted todo through
+  another list.
+
+## Testing
+
+- **Unit tests** sit next to the code and need nothing external (`make test`).
+- **Integration tests** (`tests/integration/`, `make test-integration`) need Docker. They use their own runner
+  (`harness = false`, with libtest-mimic), because they share containers: `main` starts Postgres once, creates the
+  `todo` role, and migrates a template database with the migrations image (built from `db/`). Each test then gets its
+  own database cloned from the template, so tests run in parallel and never see each other's rows. When the run ends,
+  the containers are removed. Filtering and output work as with `cargo test`.
+
+To add an integration test, write an `async fn name(db: TestDb)` in a module under `tests/integration/` and list it in
+that module's `tests![...]`.
+
 ## Container
 
 The `Dockerfile` builds a release binary on `rust:<version>-slim-trixie` and copies it into
 `gcr.io/distroless/cc-debian13:nonroot`: glibc and libgcc only, no shell or package manager, running as a non-root
-user. The build uses the toolchain in `rust-toolchain.toml`, installing it if the base image is older.
+user. The build uses the toolchain in `rust-toolchain.toml`, installing it if the base image is older, and checks
+queries against `.sqlx/`, so it needs no database.
 
 ## Continuous Integration
 
@@ -110,9 +170,10 @@ user. The build uses the toolchain in `rust-toolchain.toml`, installing it if th
 
 - yamllint, actionlint and the Redocly contract lint;
 - rustfmt and clippy (warnings are errors);
-- unit tests;
+- unit and integration tests;
 - API codegen drift: re-bundle the contracts, regenerate, then `git diff`;
-- schema dump drift: run the migrations image against Postgres, then `git diff` on `db/schema.sql`;
+- DB drift: run the migrations image against Postgres (re-dumping `db/schema.sql`), check `.sqlx/` against the
+  migrated schema with `cargo sqlx prepare --check`, then `git diff`;
 - image pin drift: `scripts/check-image-pins.sh`;
 - Docker builds of the service and migrations images, each with a Trivy scan.
 

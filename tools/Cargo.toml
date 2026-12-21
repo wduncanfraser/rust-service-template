@@ -1,5 +1,5 @@
-# Pins the code-generation tools, so Dependabot can update them. Never built: scripts/generate-api.sh
-# reads the version below and installs that exact release into .tools/.
+# Pins the code-generation tools, so Dependabot can update them. Never built: scripts/install-tool.sh
+# reads the versions below and installs those exact releases into .tools/.
 [package]
 name = "tools"
 version = "0.0.0"
@@ -8,3 +8,4 @@ publish = false
 
 [dependencies]
 openapi-to-rust = "=0.26.0"
+sqlx-cli = "=0.9.1"

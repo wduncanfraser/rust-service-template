@@ -51,12 +51,24 @@ this: it changes the generated code in the other templates and in `e2e/`.
 The generated trait methods receive only the parsed parameters, not the request. Authentication will run as axum
 middleware, which hands the session's user to the service layer through a `tokio::task_local!`.
 
+## Implementation differences
+
+These don't change behavior:
+
+- **Queries.** sqlx macros check every query at compile time against `.sqlx/`, and map rows straight into domain
+  types. Kotlin generates jOOQ classes from a live database; Go generates from `db/queries/*.sql` with sqlc and builds
+  the filtered todo listing with squirrel. Rust keeps that listing static, with a nullable filter parameter.
+- **Integration test isolation.** Each Rust test gets its own database cloned from a migrated template, and tests run
+  in parallel. Kotlin and Go share one database and truncate it between tests.
+- **Migrations in tests.** Rust and Kotlin build and run the migrations image; Go applies `db/migrations` with the
+  dbmate Go library.
+
 ## Not yet ported
 
-- Persistence (sqlx against the shared schema), the service layer and the feature modules.
+- The service layer, and the API handlers for the feature modules.
 - Sessions in Valkey and Discord OAuth.
 - OpenFGA authorization.
 - Health checks, metrics and OpenTelemetry tracing.
-- Integration tests with Testcontainers, and coverage upload to Codecov.
+- HTTP-level integration tests, Valkey and OpenFGA containers, and coverage upload to Codecov.
 - Swagger UI.
 - CORS.
