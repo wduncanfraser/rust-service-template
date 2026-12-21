@@ -27,7 +27,8 @@ Keep these identical in every repo. A change to one belongs in the others in the
 
 The files were copied from go-service-template and match Go byte for byte, except `.yamllint.yml` (it ignores
 `target/` and `.tools/` instead of `bin/`) and a Go-specific comment in `.mergify.yml`. Environment variables use the same names and defaults (`SERVER_PORT`,
-`SERVER_SHUTDOWN_TIMEOUT` and `LOG_LEVEL` as in Go). Compose has the same services, images and ports.
+`SERVER_SHUTDOWN_TIMEOUT` and `LOG_LEVEL` as in Go). Compose has the same services and images. It publishes OpenFGA's gRPC port (8081) instead of its HTTP port, since
+the Rust client uses gRPC; `OPENFGA_APIURL` therefore points at the gRPC endpoint.
 
 ## Behavioral differences
 
@@ -62,13 +63,21 @@ These don't change behavior:
   in parallel. Kotlin and Go share one database and truncate it between tests.
 - **Migrations in tests.** Rust and Kotlin build and run the migrations image; Go applies `db/migrations` with the
   dbmate Go library.
+- **OpenFGA client.** Rust uses gRPC (openfga-client); Kotlin and Go use the official SDKs over HTTP.
+- **OpenFGA store lookup by name.** Rust fails at startup if more than one store has the name; Go takes the first
+  match. With `OPENFGA_STOREID` set, both use the id.
+- **OpenFGA in tests.** Rust provisions with the `fga/provision` image; Go and Kotlin create the store and write the
+  model with the SDK.
+- **Service errors.** Rust returns one error enum per module; Kotlin uses `kotlin-result` with sealed error types, Go
+  typed errors matched with `errors.As`. The cases are the same.
+- **Atomic tuple writes.** All three write tuples inside the database transaction. In Rust a failed write returns
+  early with `?`, which drops the uncommitted transaction and so rolls it back.
 
 ## Not yet ported
 
-- The service layer, and the API handlers for the feature modules.
+- The API handlers for the feature modules, and the problem-details mapping of service errors.
 - Sessions in Valkey and Discord OAuth.
-- OpenFGA authorization.
 - Health checks, metrics and OpenTelemetry tracing.
-- HTTP-level integration tests, Valkey and OpenFGA containers, and coverage upload to Codecov.
+- HTTP-level integration tests, a Valkey container, and coverage upload to Codecov.
 - Swagger UI.
 - CORS.

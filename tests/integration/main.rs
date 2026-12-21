@@ -5,11 +5,14 @@
 //! dropped, which never happens to a `static`. Here `main` starts the containers, runs every test in
 //! parallel, then removes them. Filtering and output work like `cargo test`.
 //!
-//! Each test gets its own database, cloned from a migrated template, so tests don't share rows.
+//! Each test gets its own database, cloned from a migrated template, so tests don't share rows. They share one
+//! OpenFGA store, so they use fresh ids and users.
 
 mod support;
 mod todo_list_repository;
+mod todo_list_service;
 mod todo_repository;
+mod todo_service;
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -18,7 +21,13 @@ use libtest_mimic::{Arguments, Trial};
 use support::{Test, TestEnv};
 
 fn all_tests() -> Vec<Test> {
-    [todo_list_repository::tests(), todo_repository::tests()].concat()
+    [
+        todo_list_repository::tests(),
+        todo_list_service::tests(),
+        todo_repository::tests(),
+        todo_service::tests(),
+    ]
+    .concat()
 }
 
 fn main() -> ExitCode {
@@ -34,7 +43,7 @@ fn main() -> ExitCode {
             let handle = runtime.handle().clone();
             Trial::test(name, move || {
                 let env = env.expect("containers are started unless listing");
-                handle.block_on(async move { test(env.database().await).await });
+                handle.block_on(async move { test(env.context().await).await });
                 Ok(())
             })
         })

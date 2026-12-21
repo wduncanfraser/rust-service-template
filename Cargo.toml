@@ -20,6 +20,8 @@ async-trait = "0.1"
 axum = "0.8"
 chrono = "0.4"
 humantime = "2"
+# OpenFGA over gRPC (tonic). No TLS features: enable `tls-rustls` to reach OpenFGA over https.
+openfga-client = "0.7"
 sqlx = { version = "0.9", default-features = false, features = [
   "chrono",
   "derive",

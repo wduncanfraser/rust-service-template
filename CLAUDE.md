@@ -50,8 +50,11 @@ Cargo workspace:
   - `app.rs`: the router; API routes are nested under `API_BASE_PATH` (`/api/v1`).
   - `api.rs`: the `NotImplemented` placeholder for every operation, to be replaced by feature modules.
   - `core/`: `database` (pool, `begin_read_snapshot`), `page` (`PageRequest`, `Page<T>`), `repository`
-    (`RepositoryError`/`RepositoryResult`, `expect_one`, `set_local_lock_timeout`).
-  - `todo_list/`, `todo/`: feature modules, each with `domain` (stored type + `...ForSave`) and `repository`.
+    (`RepositoryError`/`RepositoryResult`, `expect_one`, `set_local_lock_timeout`), `service` (`Unexpected`),
+    `validation` (`Validator`, rules such as `item_name()`), `authorization` (`AuthorizationService`,
+    `OpenFgaAuthorizationService`).
+  - `todo_list/`, `todo/`: feature modules, each with `domain` (stored type, `...ForSave`, `...ForCreate`,
+    `...ForUpdate` with `validate()`), `repository` and `service`.
 
 ### Code generation
 
@@ -79,13 +82,35 @@ user must come from middleware (planned: a `tokio::task_local!`).
 - Todo queries always match `id AND todo_list_id` (security invariant; see `todo/repository.rs`).
 - Runtime-built SQL needs `sqlx::AssertSqlSafe` (sqlx 0.9 `SqlSafeStr`); avoid it outside tests.
 
+### Services and authorization
+
+- Services (`TodoListService`, `TodoService`) hold a `PgPool` and an `Arc<dyn AuthorizationService>`. Each method takes
+  the acting `user_id`, and follows: `input.validate()?` → `check` → `pool.begin()` → repository calls → tuple
+  writes/deletes → `tx.commit()`. Checks stay before `begin()` (no pooled connection held across OpenFGA); tuple
+  writes stay before `commit()` (a failed write drops the transaction, rolling the row back). Listings use
+  `begin_read_snapshot`.
+- Errors: one enum per module (`NotFound(id)`, `Forbidden`, `Invalid(ValidationErrors)`, `Unexpected`; `TodoError`
+  also has `ListNotFound`). Map `CheckError` and `RepositoryError::NotFound` explicitly (`from_check`,
+  `from_repository`): there is deliberately no `From<RepositoryError>`, so a missing row can't silently become
+  `Unexpected`. `?` works for `sqlx::Error` and `AuthorizationFailure` (both `Unexpected`).
+- `fga/authorization-model.fga` is the model's source of truth. Relations are assigned on `todo_list` only; a todo
+  inherits through `parent_list`. `TodoService::delete` deletes the single `parent_list` tuple: switch it to
+  `delete_all_tuples_for` if todos ever get their own relations.
+- `Resource`, `Permission`, `Relation` and `Tuple` are enums: a new resource type or permission is a new variant, and
+  the OpenFGA mapping (`openfga.rs`) must handle it. `parent_list` tuples put the child todo in the object and the
+  list in the user (`todo:<id>#parent_list@todo_list:<id>`).
+- `OpenFgaAuthorizationService::connect` resolves the store (by `OPENFGA_STOREID`, else by unique name) and pins the
+  latest model at startup. The client is gRPC: compose publishes OpenFGA's gRPC port (8081).
+
 ### Testing
 
 - Unit tests: `#[cfg(test)]` modules next to the code.
 - Integration tests: `tests/integration/`, one binary with `harness = false` (libtest-mimic). `main` starts Postgres
-  once (`support::TestEnv`), migrates the `todo_template` database with the migrations image, and gives each test a
-  fresh clone (`TestDb { pool }`, connected as `todo`). Tests run in parallel. Register a test by adding the
-  `async fn name(db: TestDb)` to its module's `tests![...]`. Image tags in `support.rs` must match `compose.yaml`
+  and OpenFGA once (`support::TestEnv`), migrates the `todo_template` database with the migrations image, provisions
+  OpenFGA with the `fga/provision` image, and gives each test a `TestContext` (`pool` for a fresh database clone,
+  connected as `todo`; `authorization`; `todo_lists()`/`todos()` service constructors). Tests run in parallel and share
+  the OpenFGA store: use `support::user()` and fresh ids. Register a test by adding the `async fn name(cx: TestContext)`
+  to its module's `tests![...]`. Image tags in `support.rs` must match `compose.yaml`
   (`scripts/check-image-pins.sh`).
 
 ### Database Migrations

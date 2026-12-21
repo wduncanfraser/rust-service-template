@@ -12,7 +12,8 @@ services:
       DATABASE_URL: postgres://db:5432/todo?sslmode=disable
       DATABASE_POOLSIZE: 10
       REDIS_HOST: valkey
-      OPENFGA_APIURL: http://openfga:8080
+      # The service talks to OpenFGA over gRPC.
+      OPENFGA_APIURL: http://openfga:8081
       AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL: http://localhost:80/
     ports:
     - "8080:8080"
@@ -50,8 +51,9 @@ services:
     environment:
       OPENFGA_DATASTORE_ENGINE: postgres
       OPENFGA_DATASTORE_URI: postgres://openfga:openfga@db:5432/openfga?sslmode=disable
+    # gRPC, which the service uses. The HTTP API (8080) stays inside the compose network, for fga-provision.
     ports:
-    - "8081:8080"
+    - "8081:8081"
     healthcheck:
       test: ["CMD", "/usr/local/bin/grpc_health_probe", "-addr=:8081"]
       interval: 1s
