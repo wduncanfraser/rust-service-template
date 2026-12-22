@@ -25,27 +25,46 @@ Keep these identical in every repo. A change to one belongs in the others in the
 | Dependabot fixups | `.github/workflows/dependabot-fixups.yml` (image pins only) | same file, plus the lockfile |
 
 The files were copied from go-service-template and match Go byte for byte, except `.yamllint.yml` (it ignores
-`target/` and `.tools/` instead of `bin/`) and the batching comment in `.mergify.yml`, which gives the `Cargo.lock` reason. Environment variables use the same names and defaults (`SERVER_PORT`,
-`SERVER_SHUTDOWN_TIMEOUT` and `LOG_LEVEL` as in Go). Compose has the same services and images. It publishes OpenFGA's gRPC port (8081) instead of its HTTP port, since
-the Rust client uses gRPC; `OPENFGA_APIURL` therefore points at the gRPC endpoint.
+`target/` and `.tools/` instead of `bin/`) and the batching comment in `.mergify.yml`, which gives the `Cargo.lock`
+reason.
+
+Environment variables have the same names and defaults as Go's, including `SERVER_PORT`, `SERVER_SHUTDOWN_TIMEOUT`
+and `LOG_LEVEL`. Kotlin differs in three ways: its `DATABASE_URL` default is an R2DBC URL
+(`r2dbc:postgresql://localhost:5432/todo`), its shutdown settings are `KTOR_SHUTDOWN_GRACE_PERIOD` and
+`KTOR_SHUTDOWN_TIMEOUT`, and it has no `SERVER_PORT` or `LOG_LEVEL`.
+
+Compose has the same services and images. It publishes OpenFGA's gRPC port (8081) instead of its HTTP port, since the
+Rust client uses gRPC; `OPENFGA_APIURL` therefore points at the gRPC endpoint.
 
 ## Behavioral differences
 
-The last column says whether Kotlin should change to match; "No" marks a deliberate difference.
+The last column says how each difference is resolved. "Planned" names the behavior every template is moving to; "No"
+marks a deliberate difference.
 
-| Behavior | Rust | Kotlin | Backport to Kotlin? |
+| Behavior | Rust | Kotlin | Resolution |
 |---|---|---|---|
 | Schema violations (missing field, wrong type, empty `name`, `pageSize` out of range) | 400, as in Go: the generated router's 422 is rewritten | 400 for missing fields and paging, 422 for an empty `name` | Undecided |
-| Body of a schema-violation 400 | `detail` "The request doesn't match the API contract", and `errors` (field → the generator's messages) | `detail` is the parser's message; no `errors` (Go the same) | No: the generator reports every field, so Rust keeps them |
-| Wrong method on an API path | 405 problem | 405, empty body (Go: plain text) | No |
-| Unknown path under `/api/v1` | 404 problem, after the session check | 404, empty body | No |
+| Body of a schema-violation 400 | `detail` "The request doesn't match the API contract", and `errors` (field → the generator's messages) | `detail` is the parser's message (a missing field names the generated class); paging has its own messages; no `errors`. Go: the validator's message, including the schema | Planned: the service's own messages and field names |
+| Wrong method on an API path | 405 Problem with an `Allow` header | 405, empty body (Go: 404 Problem) | Planned: Rust's |
+| Wrong method or unknown API path without a session | 302 to `/login`, as in Go | 405 or 404, without checking the session | Planned: 401 Problem for every unauthenticated API call |
+| Unknown path under `/api/v1` with a session | 404 Problem, as in Go | 404, empty body | No |
+| Request body over 2 MiB | 413 Problem | accepted (Go too) | Planned: an explicit, configurable limit in every template |
+| `name` length limit | counted in characters, as in Go | counted in UTF-16 units (an emoji counts 2) | Planned: characters |
+| Path UUID without hyphens, in braces or as `urn:uuid:` | accepted, as in Go | 404 | Planned: canonical form only |
+| Incoming `X-Request-Id` kept | up to 64 of `[A-Za-z0-9._-]`, as in Go | any length of `[a-z0-9+/=-]` | Planned: one rule in all templates |
+| Request from a disallowed CORS origin | served without CORS headers, as in Go | 403 | Planned: served without CORS headers |
+| `/callback` without `code` | 401 Problem, as in Go | redirects to Discord again | Planned: 401 Problem |
+| OAuth client id or secret unset | starts, as Go does | fails at startup | Planned: fails at startup |
+| Postgres unreachable at startup | starts; connections open on first use | fails at startup (Go too) | Planned: start, and report not ready until Postgres answers |
 
 Everything else at the HTTP edge matches Kotlin and Go: problem types, titles and details (not-found, forbidden,
 validation and server-error messages), `instance` as `urn:request:<X-Request-Id>`, malformed path ids as 404, paging
 defaults and bounds, the 302 to `/login` without a session, the OAuth `state` cookie and its 401 on mismatch,
-`/sessions` without tokens, the Valkey key layout, the signed cookie format (`<id>/<hex HMAC-SHA256>`; the jar
-percent-encodes the `/` on the wire and decodes it on the way in), and refresh within a day of expiry. Lock timeouts
-are 500s in all three.
+`/sessions` without tokens, the Valkey key layout, and refresh within a day of expiry. A request body that isn't JSON
+is a 415 Problem, as in Kotlin (Go: 400). Lock timeouts are 500s in all three.
+
+The signed cookie is `<id>/<hex HMAC-SHA256>` in all three. Rust and Kotlin percent-encode the `/` as `%2F` and accept
+either form; Go sends and accepts only the plain `/`, so a Rust or Kotlin session doesn't work in Go.
 
 ## Code generation
 
@@ -78,7 +97,8 @@ These don't change behavior:
   typed errors matched with `errors.As`. The cases are the same.
 - **OAuth client.** Rust calls Discord's token and identity endpoints with reqwest directly (the `oauth2` crate pins
   an older reqwest); Kotlin uses Ktor's OAuth plugin, Go `golang.org/x/oauth2`. Rust's integration tests cover the
-  callback against a local stand-in for Discord; Kotlin's cover `/login` and state mismatches, and Go's neither.
+  callback against a local stand-in for Discord; Kotlin's cover `/login` and state mismatches, and Go's cover
+  session refresh against a stand-in token endpoint.
 - **API handlers.** The generated traits follow the spec's tags, so `todo_list::api` implements `TodoListsApi`,
   including the operations on a list's todos, as Kotlin's `TodoListController` does. Those pass through to
   `todo::api`, where the todo logic lives, as in Go's `todo` package (Go combines per-package handlers by embedding,
