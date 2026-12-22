@@ -1,0 +1,49 @@
+# cargo-deny (`make deny`, and CI): security advisories, licences, banned crates and crate sources for the
+# whole dependency graph, every target platform included. https://embarkstudios.github.io/cargo-deny/
+
+[advisories]
+# RustSec advisories, fetched on each run. Vulnerabilities, unsound and yanked crates fail the check, and so does
+# an unmaintained crate unless it's listed here with the reason it stays.
+yanked = "deny"
+ignore = [
+  # chrono is unmaintained (soft-deprecated in favour of jiff). The service, its database mapping and the
+  # generated API types still use it; moving them to jiff (jiff-sqlx for the database) removes this entry.
+  # openfga-client also depends on chrono, which only matters while one of our own crates does too.
+  { id = "RUSTSEC-2026-0543", reason = "the service still uses chrono; moving to jiff is planned" },
+]
+
+[licenses]
+# Permissive licences only. A crate offering a choice (`MIT OR LGPL-2.1-or-later`) passes on any allowed option.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "MIT-0",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+# The workspace's own crates are unpublished (`publish = false`) and carry no licence.
+ignore = true
+
+[bans]
+# Duplicate versions are reported but allowed: most come from dependencies the service doesn't control.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+  # TLS is rustls throughout. The runtime image has no libssl, so a crate linking OpenSSL would fail at startup.
+  { crate = "openssl-sys", reason = "TLS is rustls; the distroless runtime image has no libssl" },
+]
+
+[sources]
+# crates.io only.
+unknown-registry = "deny"
+unknown-git = "deny"

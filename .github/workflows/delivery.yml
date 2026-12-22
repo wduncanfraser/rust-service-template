@@ -75,6 +75,44 @@ jobs:
     - name: Run rustfmt and clippy
       run: make lint
 
+  # Licences, banned crates and crate sources (deny.toml): these change only with the dependencies.
+  deny:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    # scripts/install-tool.sh installs the cargo-deny release pinned in tools/Cargo.toml into .tools/.
+    - name: Cache cargo-deny
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .tools
+        key: tools-deny-${{ runner.os }}-${{ hashFiles('tools/Cargo.toml', 'rust-toolchain.toml') }}
+
+    - name: Check licences, bans and sources
+      run: make deny DENY_CHECKS="bans licenses sources"
+
+  # RustSec advisories. Not a required check: a new advisory fails it without any change here, and it
+  # shouldn't block unrelated pull requests. Fix or list it in deny.toml in a pull request of its own.
+  deny-advisories:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Cache cargo-deny
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .tools
+        key: tools-deny-${{ runner.os }}-${{ hashFiles('tools/Cargo.toml', 'rust-toolchain.toml') }}
+
+    - name: Check advisories
+      run: make deny DENY_CHECKS=advisories
+
   test:
     runs-on: ubuntu-24.04
     permissions:
@@ -253,6 +291,7 @@ jobs:
     - lint-image-pins
     - lint-api
     - lint-rust
+    - deny
     - test
     - api-codegen
     - db-codegen
