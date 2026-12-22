@@ -4,8 +4,8 @@ A Rust web service template with an API-first (OpenAPI) design. The example doma
 and todos within them).
 
 > **Status: in progress.** The API is implemented end to end (handlers, services, repositories, authorization,
-> sessions and Discord sign-in, with integration tests), with health checks, metrics and tracing, and a cached
-> container build. Dependency auditing and coverage reporting come next.
+> sessions and Discord sign-in, with integration tests), with health checks, metrics and tracing, a cached container
+> build and dependency checks. Coverage reporting comes next.
 
 This template has Kotlin and Go siblings that serve the same API on the same schema. See
 [docs/kotlin-parity.md](docs/kotlin-parity.md) if you maintain them; delete that file if you don't.
@@ -61,7 +61,7 @@ Environment variables; unset ones take the defaults.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SERVER_PORT` | `8080` | Listen port |
-| `SERVER_SHUTDOWN_TIMEOUT` | `15s` | How long in-flight requests may finish after SIGTERM or Ctrl-C |
+| `SERVER_SHUTDOWN_TIMEOUT` | `15s` | How long in-flight requests may finish after SIGTERM or Ctrl-C (`90s`, `1m 30s`, `PT90S`) |
 | `DATABASE_URL` | `postgres://localhost:5432/todo?sslmode=disable` | Postgres URL, without credentials |
 | `DATABASE_USER` | `todo` | Database role |
 | `DATABASE_PASSWORD` | `todo` | Its password (never logged) |
@@ -114,6 +114,7 @@ make build             # compile the workspace
 make test              # unit tests
 make test-integration  # integration tests (Docker: Postgres, OpenFGA and Valkey via Testcontainers)
 make lint              # rustfmt check + clippy with warnings as errors (make lint-fix to apply fixes)
+make deny              # dependency checks: advisories, licences, banned crates, sources (deny.toml)
 make generate-api      # regenerate api/src/generated from api/openapi/todo.yaml
 make generate-db       # regenerate .sqlx/ (needs a migrated database: docker compose up db dbmate)
 make contracts-lint    # lint contracts/ (Docker)
@@ -348,6 +349,9 @@ layers in the GitHub Actions cache (one scope per image).
 - DB drift: run the migrations image against Postgres (re-dumping `db/schema.sql`), check `.sqlx/` against the
   migrated schema with `cargo sqlx prepare --check`, then `git diff`;
 - image pin drift: `scripts/check-image-pins.sh`;
+- dependency checks with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) (`deny.toml`): licences (permissive
+  only), banned crates (OpenSSL: TLS is rustls) and sources (crates.io only) as a required check, and RustSec
+  advisories in a separate job that isn't required, so a newly published advisory doesn't block unrelated PRs;
 - Docker builds of the service and migrations images (layers cached in the GitHub Actions cache), each with a Trivy
   scan.
 
