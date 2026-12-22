@@ -26,3 +26,6 @@ operations = [
 
 [server.validation]
 enabled = true
+# The generator's maximum: the app enforces SERVER_MAX_BODY_BYTES before the generated router reads a body
+# (MAX_BODY_BYTES_CEILING in src/config.rs).
+max_body_bytes = 67108864

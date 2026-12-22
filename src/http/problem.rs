@@ -30,6 +30,8 @@ pub mod messages {
     pub const VALIDATION_FAILED: &str = "Request validation failed";
     pub const SERVER_ERROR: &str = "Unhandled error, please try again later";
     pub const PROVIDER_UNAVAILABLE: &str = "Sign-in provider unavailable, please try again later";
+    pub const BODY_TOO_LARGE: &str = "Request body too large";
+    pub const MALFORMED_REQUEST: &str = "Malformed request";
 }
 
 /// The Problem Details media type.
@@ -93,6 +95,16 @@ impl Problem {
             StatusCode::BAD_GATEWAY,
             types::BAD_GATEWAY,
             messages::PROVIDER_UNAVAILABLE,
+        )
+    }
+
+    /// The 413 for a request body over the configured limit.
+    #[must_use]
+    pub fn body_too_large() -> Self {
+        Self::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            types::BAD_REQUEST,
+            messages::BODY_TOO_LARGE,
         )
     }
 
@@ -204,13 +216,21 @@ pub fn todo_not_found(id: &dyn std::fmt::Display) -> String {
     format!("Todo not found: todoId={id}")
 }
 
-/// Parses a path id. A malformed id can't name an existing resource, so it's the caller's 404, not a 400.
+/// The length of the hyphenated UUID form (8-4-4-4-12), the only one a path id may take.
+const CANONICAL_UUID_LENGTH: usize = 36;
+
+/// Parses a path id. Only the canonical hyphenated form (any case) is accepted, so each resource has one URL;
+/// the braced, URN and unhyphenated forms `Uuid::parse_str` also takes are refused. A malformed id can't name
+/// an existing resource, so it's the caller's 404, not a 400.
 ///
 /// # Errors
 ///
 /// The 404 built by `not_found` from the raw id.
 pub fn parse_id(raw: &str, not_found: fn(&dyn std::fmt::Display) -> String) -> Result<uuid::Uuid, Problem> {
-    uuid::Uuid::parse_str(raw).map_err(|_| Problem::not_found(not_found(&raw)))
+    uuid::Uuid::parse_str(raw)
+        .ok()
+        .filter(|_| raw.len() == CANONICAL_UUID_LENGTH)
+        .ok_or_else(|| Problem::not_found(not_found(&raw)))
 }
 
 #[cfg(test)]

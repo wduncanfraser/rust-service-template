@@ -6,4 +6,4 @@ properties:
   name:
     $ref: ./TodoListName.yaml
   description:
-    $ref: ./TodoListDescription.yaml
+    $ref: ./NullableTodoListDescription.yaml

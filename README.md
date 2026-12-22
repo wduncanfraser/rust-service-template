@@ -54,6 +54,7 @@ Environment variables; unset ones take the defaults.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SERVER_PORT` | `8080` | Listen port |
+| `SERVER_MAX_BODY_BYTES` | `1048576` (1 MiB) | Largest API request body, at most 64 MiB; a larger one is a 413 |
 | `SERVER_SHUTDOWN_TIMEOUT` | `15s` | How long in-flight requests may finish after SIGTERM or Ctrl-C (`90s`, `1m 30s`, `PT90S`) |
 | `DATABASE_URL` | `postgres://localhost:5432/todo?sslmode=disable` | Postgres URL, without credentials |
 | `DATABASE_USER` | `todo` | Database role |
@@ -341,8 +342,10 @@ Every error is RFC 9457 Problem Details (`application/problem+json`): `type`, `t
 | 400 | `bad-request` | The request breaks the spec: malformed JSON, an unparsable parameter, a missing field, a wrong type, an empty `name`, a `pageSize` outside 1–100. `errors` names the fields, never the submitted values. |
 | 401 | `unauthorized` | No valid session (`Authentication required`), or sign-in failed (`/callback`) |
 | 403 | `forbidden` | The user can read the resource but lacks the permission: `Forbidden: missing 'can_write' on listId=<id>` |
-| 404 | `not-found` | The resource doesn't exist, the user can't read it, or the id isn't a UUID: `Todo list not found: listId=<id>` |
+| 404 | `not-found` | The resource doesn't exist, the user can't read it, or the id isn't a hyphenated UUID (any case): `Todo list not found: listId=<id>` |
 | 405 | `bad-request` | The path doesn't define the method; the `Allow` header lists the ones it does |
+| 413 | `bad-request` | The body is over `SERVER_MAX_BODY_BYTES`, whether or not it declares its length |
+| 415 | `bad-request` | The body isn't `application/json` |
 | 422 | `unprocessable-entity` | The service's own rules: a name over 255 characters, an empty description |
 | 500 | `server-error` | Anything unexpected, panics included. The cause is logged, never returned. |
 | 502 | `bad-gateway` | Discord couldn't be reached or failed during sign-in (`/callback`) |
@@ -354,6 +357,6 @@ A request to `/api/v1` or `/sessions` without a valid session gets a 401, checke
 or wrong method is a 401 too. A frontend sends the user to `/login` itself; a redirect would take its `fetch` into
 Discord's login page.
 
-Every response carries `X-Request-Id`: the client's, if it sent a well-formed one (1–64 of `A-Z a-z 0-9 . _ -`),
+Every response carries `X-Request-Id`: the client's, if it sent a well-formed one (1–128 of `A-Z a-z 0-9 . _ + / = -`),
 otherwise a generated one. Every log line written during the request carries it (on the server span), including the
 access log line each request ends with.

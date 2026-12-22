@@ -23,7 +23,14 @@ pub struct Server {
     /// `SERVER_SHUTDOWN_TIMEOUT`: how long in-flight requests may run after a shutdown signal, as a
     /// duration such as `15s`. Default `15s`.
     pub shutdown_timeout: Duration,
+    /// `SERVER_MAX_BODY_BYTES`: the largest API request body; a larger one is a 413. Default 1 MiB; at most
+    /// [`MAX_BODY_BYTES_CEILING`].
+    pub max_body_bytes: usize,
 }
+
+/// The generated router's own body limit (`max_body_bytes` in `api/openapi-to-rust.toml`), so the configured
+/// limit is the one that applies.
+pub const MAX_BODY_BYTES_CEILING: usize = 64 * 1024 * 1024;
 
 /// Browser origins allowed to call the API.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +191,12 @@ impl Config {
                         .map_err(|e| e.to_string())
                         .and_then(|d| Duration::try_from(d).map_err(|_| "must not be negative".to_owned()))
                 })?,
+                max_body_bytes: var(&lookup, "SERVER_MAX_BODY_BYTES", "1048576", |v| {
+                    v.parse().map_err(|e| format!("{e}")).and_then(|bytes| match bytes {
+                        1..=MAX_BODY_BYTES_CEILING => Ok(bytes),
+                        _ => Err(format!("must be between 1 and {MAX_BODY_BYTES_CEILING}")),
+                    })
+                })?,
             },
             cors: Cors {
                 allowed_hosts: string(&lookup, "CORS_ALLOWEDHOSTS", "localhost:5173")
@@ -315,12 +328,26 @@ mod tests {
         let config = config(&[
             ("SERVER_PORT", "9090"),
             ("SERVER_SHUTDOWN_TIMEOUT", "1m"),
+            ("SERVER_MAX_BODY_BYTES", "2048"),
             ("LOG_LEVEL", "debug"),
         ])
         .expect("valid overrides");
         assert_eq!(config.server.port, 9090);
+        assert_eq!(config.server.max_body_bytes, 2048);
         assert_eq!(config.server.shutdown_timeout, Duration::from_secs(60));
         assert_eq!(config.log_level, "debug");
+    }
+
+    #[test]
+    fn max_body_bytes_is_bounded() {
+        assert_eq!(config(&[]).expect("defaults").server.max_body_bytes, 1024 * 1024);
+        for value in ["0", "67108865", "-1", "1MiB"] {
+            let error = config(&[("SERVER_MAX_BODY_BYTES", value)]).expect_err(value);
+            assert!(
+                error.to_string().starts_with("invalid SERVER_MAX_BODY_BYTES"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

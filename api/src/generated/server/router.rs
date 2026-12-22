@@ -183,7 +183,7 @@ where
             "/todo-lists/{list-id}/todos/{todo-id}",
             ::axum::routing::delete(delete_todo_in_list_handler::<T>),
         )
-        .layer(::axum::extract::DefaultBodyLimit::max(2097152usize))
+        .layer(::axum::extract::DefaultBodyLimit::max(67108864usize))
         .with_state(api)
 }
 async fn list_todo_lists_handler<T>(
@@ -229,7 +229,7 @@ where
         super::validation::VALIDATION_TARGET_5_BODY,
         "application/json",
         true,
-        2097152usize,
+        67108864usize,
     )
     .await
     {
@@ -317,7 +317,7 @@ where
         super::validation::VALIDATION_TARGET_7_BODY,
         "application/json",
         true,
-        2097152usize,
+        67108864usize,
     )
     .await
     {
@@ -476,7 +476,7 @@ where
         super::validation::VALIDATION_TARGET_14_BODY,
         "application/json",
         true,
-        2097152usize,
+        67108864usize,
     )
     .await
     {
@@ -600,7 +600,7 @@ where
         super::validation::VALIDATION_TARGET_18_BODY,
         "application/json",
         true,
-        2097152usize,
+        67108864usize,
     )
     .await
     {
@@ -673,7 +673,7 @@ where
 {
     ::axum::Router::new()
         .route("/todos", ::axum::routing::get(list_todos_handler::<T>))
-        .layer(::axum::extract::DefaultBodyLimit::max(2097152usize))
+        .layer(::axum::extract::DefaultBodyLimit::max(67108864usize))
         .with_state(api)
 }
 async fn list_todos_handler<T>(

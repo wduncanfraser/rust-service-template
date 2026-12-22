@@ -14,7 +14,7 @@ use crate::config::{self, Config};
 use crate::core::authorization::{OpenFgaAuthorizationService, OpenFgaSetupError};
 use crate::core::database;
 use crate::http::contract::rewrite_rejections;
-use crate::http::middleware::{access_log, panic_response, request_id};
+use crate::http::middleware::{access_log, limit_body, panic_response, request_id};
 use crate::http::problem::{Problem, types};
 use crate::http::swagger;
 use crate::telemetry::http::RequestMetrics;
@@ -35,6 +35,8 @@ pub struct AppState {
     pub authenticator: Authenticator,
     pub monitoring: Monitoring,
     pub cors: config::Cors,
+    /// The API request body limit.
+    pub max_body_bytes: usize,
 }
 
 /// A dependency couldn't be set up at startup.
@@ -73,6 +75,7 @@ impl AppState {
             authenticator: Authenticator::new(&config.authentication, SessionStore::new(valkey.clone()), provider),
             monitoring: Monitoring::new(metrics, pool, valkey),
             cors: config.cors.clone(),
+            max_body_bytes: config.server.max_body_bytes,
         })
     }
 }
@@ -80,7 +83,7 @@ impl AppState {
 /// Builds the application router.
 ///
 /// Request flow: server span and metrics → request id → panic recovery → access log → CORS → routes. Under
-/// `/api/v1`: session check (401 without one) → the generated router (request validation, then the
+/// `/api/v1`: session check (401 without one) → body limit (413) → the generated router (request validation, then the
 /// handler), whose rejections are rewritten into the contract's Problem Details. `/health` and `/metrics` need
 /// no session.
 pub fn router(state: AppState) -> Router {
@@ -92,6 +95,7 @@ pub fn router(state: AppState) -> Router {
             Problem::new(StatusCode::METHOD_NOT_ALLOWED, types::BAD_REQUEST, detail).into_response()
         })
         .layer(from_fn(rewrite_rejections))
+        .layer(from_fn_with_state(state.max_body_bytes, limit_body))
         .layer(from_fn_with_state(state.authenticator.clone(), require_session));
 
     Router::new()
