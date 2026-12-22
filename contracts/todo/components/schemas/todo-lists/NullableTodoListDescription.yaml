@@ -1,0 +1,5 @@
+---
+type: string
+description: An optional description of the Todo list. `null` is the same as leaving it out.
+example: Weekly grocery shopping items
+nullable: true

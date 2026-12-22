@@ -141,7 +141,7 @@ fn contract(list: TodoList) -> TodoListResponse {
     TodoListResponse {
         id: list.id.to_string(),
         name: list.name,
-        description: list.description.map(Some),
+        description: list.description,
         created_by: list.created_by_user_id,
         created_at: list.created_at,
         updated_at: list.updated_at,

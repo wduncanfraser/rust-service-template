@@ -48,10 +48,6 @@ marks a deliberate difference.
 |---|---|---|---|
 | Schema violations (missing field, wrong type, empty `name`, `pageSize` out of range) | 400, as in Go: the generated router's 422 is rewritten | 400 for missing fields and paging, 422 for an empty `name` | Undecided |
 | Body of a schema-violation 400 | `detail` "The request doesn't match the API contract", and `errors` (field → the generator's messages) | `detail` is the parser's message (a missing field names the generated class); paging has its own messages; no `errors`. Go: the validator's message, including the schema | Planned: the service's own messages and field names |
-| Request body over 2 MiB | 413 Problem | accepted (Go too) | Planned: an explicit, configurable limit in every template |
-| `name` length limit | counted in characters, as in Go | counted in UTF-16 units (an emoji counts 2) | Planned: characters |
-| Path UUID without hyphens, in braces or as `urn:uuid:` | accepted, as in Go | 404 | Planned: canonical form only |
-| Incoming `X-Request-Id` kept | up to 64 of `[A-Za-z0-9._-]`, as in Go | any length of `[a-z0-9+/=-]` | Planned: one rule in all templates |
 | Request from a disallowed CORS origin | served without CORS headers, as in Go | 403 | Planned: served without CORS headers |
 | OAuth client id or secret unset | starts, as Go does | fails at startup | Planned: fails at startup |
 | Postgres unreachable at startup | starts; connections open on first use | fails at startup (Go too) | Planned: start, and report not ready until Postgres answers |
@@ -62,8 +58,12 @@ defaults and bounds, a 401 Problem for any `/api/v1` or `/sessions` request with
 routing), a 405 Problem with an `Allow` header for a wrong method and a 404 Problem for an unknown path, the OAuth
 `state` cookie (cleared on every callback), a 401 for a callback without `code`, a mismatched state or a rejected
 code, a 502 when Discord is unavailable, `/sessions` without tokens, the Valkey key layout, and refresh within a day
-of expiry. `Allow` lists methods as each framework formats them (`GET,HEAD,POST` here, `GET, POST` in Kotlin and Go). A request body that isn't JSON
-is a 415 Problem, as in Kotlin (Go: 400). Lock timeouts are 500s in all three.
+of expiry. `Allow` lists methods as each framework formats them (`GET,HEAD,POST` here, `GET, POST` in Kotlin and
+Go). So does the request body handling: a 415 Problem for a body that isn't JSON, a 413 Problem over
+`SERVER_MAX_BODY_BYTES` (1 MiB by default), with or without a Content-Length; and so do path ids (only the hyphenated
+form, any case), `name` lengths counted in characters, unset optional fields omitted from responses, and the incoming
+`X-Request-Id` rule (1–128 of `A-Z a-z 0-9 . _ + / = -`). The 413's `title` is the framework's status text: `Payload
+Too Large` here and in Kotlin, `Request Entity Too Large` in Go. Lock timeouts are 500s in all three.
 
 The signed cookie is `<id>/<hex HMAC-SHA256>` in all three. Rust and Kotlin percent-encode the `/` as `%2F` and accept
 either form; Go sends and accepts only the plain `/`, so a Rust or Kotlin session doesn't work in Go.

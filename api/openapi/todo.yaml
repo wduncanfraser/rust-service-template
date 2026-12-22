@@ -452,7 +452,6 @@ components:
       type: string
       description: An optional description of the Todo list.
       example: Weekly grocery shopping items
-      nullable: true
     TodoListResponse:
       type: object
       description: A todo list.
@@ -483,6 +482,11 @@ components:
         createdBy: '123456789012345678'
         createdAt: '2019-08-24T14:15:22Z'
         updatedAt: '2020-01-13T09:25:56Z'
+    NullableTodoListDescription:
+      type: string
+      description: An optional description of the Todo list. `null` is the same as leaving it out.
+      example: Weekly grocery shopping items
+      nullable: true
     CreateTodoListRequest:
       type: object
       required:
@@ -491,7 +495,7 @@ components:
         name:
           $ref: '#/components/schemas/TodoListName'
         description:
-          $ref: '#/components/schemas/TodoListDescription'
+          $ref: '#/components/schemas/NullableTodoListDescription'
     UpdateTodoListRequest:
       type: object
       required:
@@ -500,7 +504,7 @@ components:
         name:
           $ref: '#/components/schemas/TodoListName'
         description:
-          $ref: '#/components/schemas/TodoListDescription'
+          $ref: '#/components/schemas/NullableTodoListDescription'
     CreateTodoRequest:
       type: object
       required:
