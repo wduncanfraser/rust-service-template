@@ -17,6 +17,8 @@ use crate::http::contract::rewrite_rejections;
 use crate::http::middleware::{access_log, panic_response, request_id};
 use crate::http::problem::{Problem, types};
 use crate::http::swagger;
+use crate::telemetry::http::RequestMetrics;
+use crate::telemetry::{self, Metrics, Monitoring};
 use crate::todo::api::TodosHandler;
 use crate::todo::service::TodoService;
 use crate::todo_list::api::TodoListsHandler;
@@ -31,6 +33,7 @@ pub struct AppState {
     pub todo_lists: TodoListsHandler,
     pub todos: TodosHandler,
     pub authenticator: Authenticator,
+    pub monitoring: Monitoring,
     pub cors: config::Cors,
 }
 
@@ -48,13 +51,13 @@ pub enum StartupError {
 }
 
 impl AppState {
-    /// Connects to the dependencies and builds the services.
+    /// Connects to the dependencies and builds the services. Instruments are created from `metrics`.
     ///
     /// # Errors
     ///
     /// Fails if OpenFGA or Valkey can't be reached or a setting is invalid. Database connections open on first
     /// use.
-    pub async fn connect(config: &Config) -> Result<Self, StartupError> {
+    pub async fn connect(config: &Config, metrics: Metrics) -> Result<Self, StartupError> {
         let pool = database::pool(&config.database)?;
         let authorization = Arc::new(OpenFgaAuthorizationService::connect(&config.openfga).await?);
         let valkey = redis::Client::open(config.redis.url())?
@@ -66,8 +69,9 @@ impl AppState {
                 TodoListService::new(pool.clone(), authorization.clone()),
                 TodoService::new(pool.clone(), authorization.clone()),
             ),
-            todos: TodosHandler::new(TodoService::new(pool, authorization)),
-            authenticator: Authenticator::new(&config.authentication, SessionStore::new(valkey), provider),
+            todos: TodosHandler::new(TodoService::new(pool.clone(), authorization)),
+            authenticator: Authenticator::new(&config.authentication, SessionStore::new(valkey.clone()), provider),
+            monitoring: Monitoring::new(metrics, pool, valkey),
             cors: config.cors.clone(),
         })
     }
@@ -75,10 +79,12 @@ impl AppState {
 
 /// Builds the application router.
 ///
-/// Request flow: request id → panic recovery → access log → CORS → routes. Under `/api/v1`: session check
-/// (302 to `/login` without one) → the generated router (request validation, then the handler), whose
-/// rejections are rewritten into the contract's Problem Details.
+/// Request flow: server span and metrics → request id → panic recovery → access log → CORS → routes. Under
+/// `/api/v1`: session check (302 to `/login` without one) → the generated router (request validation, then the
+/// handler), whose rejections are rewritten into the contract's Problem Details. `/health` and `/metrics` need
+/// no session.
 pub fn router(state: AppState) -> Router {
+    let request_metrics = RequestMetrics::new(state.monitoring.metrics().meter());
     let api = todo_api::build_router(state.todo_lists, state.todos)
         .fallback(|uri: Uri| async move { Problem::not_found(format!("No route for {}", uri.path())).into_response() })
         .method_not_allowed_fallback(|method: Method, uri: Uri| async move {
@@ -92,10 +98,13 @@ pub fn router(state: AppState) -> Router {
         .nest(API_BASE_PATH, api)
         .merge(state.authenticator.routes())
         .merge(swagger::routes())
+        .merge(telemetry::routes(state.monitoring))
+        .route_layer(from_fn(telemetry::http::record_route))
         .layer(cors(&state.cors))
         .layer(from_fn(access_log))
         .layer(CatchPanicLayer::custom(panic_response))
         .layer(from_fn(request_id))
+        .layer(from_fn_with_state(request_metrics, telemetry::http::trace))
 }
 
 /// Allows the `http` and `https` origin of each allowed host.

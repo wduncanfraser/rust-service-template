@@ -17,6 +17,11 @@ use crate::todo_list::domain::{TodoList, TodoListForSave};
 /// # Errors
 ///
 /// Returns an error if a query fails.
+#[tracing::instrument(
+    name = "SELECT todo_list",
+    skip_all,
+    fields(otel.kind = "client", db.system.name = "postgresql", db.operation.name = "SELECT", db.collection.name = "todo_list")
+)]
 pub async fn list_by_ids(
     conn: &mut PgConnection,
     ids: &[Uuid],
@@ -53,6 +58,11 @@ pub async fn list_by_ids(
 /// # Errors
 ///
 /// Returns [`RepositoryError::NotFound`] if there's no such list, or an error if the query fails.
+#[tracing::instrument(
+    name = "SELECT todo_list",
+    skip_all,
+    fields(otel.kind = "client", db.system.name = "postgresql", db.operation.name = "SELECT", db.collection.name = "todo_list")
+)]
 pub async fn get(conn: &mut PgConnection, id: Uuid) -> RepositoryResult<TodoList> {
     sqlx::query_as!(
         TodoList,
@@ -71,6 +81,11 @@ pub async fn get(conn: &mut PgConnection, id: Uuid) -> RepositoryResult<TodoList
 ///
 /// Returns [`RepositoryError::NotFound`] if there's no such list, [`RepositoryError::LockTimeout`] if
 /// the lock wait times out, or an error if a query fails.
+#[tracing::instrument(
+    name = "SELECT todo_list",
+    skip_all,
+    fields(otel.kind = "client", db.system.name = "postgresql", db.operation.name = "SELECT", db.collection.name = "todo_list")
+)]
 pub async fn get_for_update(tx: &mut PgTransaction<'_>, id: Uuid) -> RepositoryResult<TodoList> {
     set_local_lock_timeout(tx, DEFAULT_LOCK_TIMEOUT).await?;
     sqlx::query_as!(
@@ -89,6 +104,11 @@ pub async fn get_for_update(tx: &mut PgTransaction<'_>, id: Uuid) -> RepositoryR
 /// # Errors
 ///
 /// Returns an error if the query fails.
+#[tracing::instrument(
+    name = "INSERT todo_list",
+    skip_all,
+    fields(otel.kind = "client", db.system.name = "postgresql", db.operation.name = "INSERT", db.collection.name = "todo_list")
+)]
 pub async fn upsert(conn: &mut PgConnection, list: &TodoListForSave) -> RepositoryResult<TodoList> {
     Ok(sqlx::query_as!(
         TodoList,
@@ -110,6 +130,11 @@ pub async fn upsert(conn: &mut PgConnection, list: &TodoListForSave) -> Reposito
 /// # Errors
 ///
 /// Returns [`RepositoryError::NotFound`] if there's no such list, or an error if the query fails.
+#[tracing::instrument(
+    name = "DELETE todo_list",
+    skip_all,
+    fields(otel.kind = "client", db.system.name = "postgresql", db.operation.name = "DELETE", db.collection.name = "todo_list")
+)]
 pub async fn delete(conn: &mut PgConnection, id: Uuid) -> RepositoryResult<()> {
     let result = sqlx::query!("DELETE FROM todo_list WHERE id = $1", id)
         .execute(conn)
