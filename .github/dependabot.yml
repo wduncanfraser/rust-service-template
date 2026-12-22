@@ -18,6 +18,13 @@ updates:
     time: "08:00"
     timezone: "America/Chicago"
   open-pull-requests-limit: 20
+  groups:
+    # The OpenTelemetry crates and tracing-opentelemetry must share one opentelemetry
+    # version; bumped separately, each PR fails to build.
+    opentelemetry:
+      patterns:
+      - "opentelemetry*"
+      - "tracing-opentelemetry"
 - package-ecosystem: "rust-toolchain"
   directory: "/"
   schedule:
