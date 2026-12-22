@@ -200,10 +200,14 @@ jobs:
           tag: rust-service-template:latest
           # Code scanning categories follow trivy/<image>, the same in every template.
           sarif-category: trivy/service
+          # The Dockerfile compiles dependencies in their own (cargo-chef) stage; with mode=max that stage is
+          # cached and only rebuilt when a manifest, the lockfile or the toolchain changes.
+          cache-scope: service
         - image: migrations
           context: db
           tag: rust-service-template-migrations:latest
           sarif-category: trivy/migrations
+          cache-scope: migrations
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -218,6 +222,10 @@ jobs:
         push: false
         load: true             # export to local daemon so Trivy can scan it
         tags: ${{ matrix.tag }}
+        # Each image needs its own named scope: entries sharing one (including the unnamed default,
+        # buildkit) overwrite each other's cache.
+        cache-from: type=gha,scope=${{ matrix.cache-scope }}
+        cache-to: type=gha,mode=max,scope=${{ matrix.cache-scope }}
 
     - name: Scan image
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

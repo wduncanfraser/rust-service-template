@@ -4,8 +4,8 @@ A Rust web service template with an API-first (OpenAPI) design. The example doma
 and todos within them).
 
 > **Status: in progress.** The API is implemented end to end (handlers, services, repositories, authorization,
-> sessions and Discord sign-in, with integration tests), with health checks, metrics and tracing. Build caching,
-> dependency auditing and coverage reporting come next.
+> sessions and Discord sign-in, with integration tests), with health checks, metrics and tracing, and a cached
+> container build. Dependency auditing and coverage reporting come next.
 
 This template has Kotlin and Go siblings that serve the same API on the same schema. See
 [docs/kotlin-parity.md](docs/kotlin-parity.md) if you maintain them; delete that file if you don't.
@@ -331,6 +331,12 @@ The `Dockerfile` builds a release binary on `rust:<version>-slim-trixie` and cop
 user. The build uses the toolchain in `rust-toolchain.toml`, installing it if the base image is older, and checks
 queries against `.sqlx/`, so it needs no database.
 
+Dependencies compile in their own layer, with [cargo-chef](https://github.com/LukeMathWalker/cargo-chef): a `planner`
+stage reduces the workspace to a recipe (manifests, lockfile, toolchain), and the `build` stage runs `cargo chef cook`
+on it before copying in the sources. A change to the service's code reuses that layer and rebuilds only the service;
+a dependency or toolchain change rebuilds it. cargo-chef's version is pinned in `tools/Cargo.toml`. CI keeps the
+layers in the GitHub Actions cache (one scope per image).
+
 ## Continuous Integration
 
 `.github/workflows/delivery.yml` runs:
@@ -342,7 +348,8 @@ queries against `.sqlx/`, so it needs no database.
 - DB drift: run the migrations image against Postgres (re-dumping `db/schema.sql`), check `.sqlx/` against the
   migrated schema with `cargo sqlx prepare --check`, then `git diff`;
 - image pin drift: `scripts/check-image-pins.sh`;
-- Docker builds of the service and migrations images, each with a Trivy scan.
+- Docker builds of the service and migrations images (layers cached in the GitHub Actions cache), each with a Trivy
+  scan.
 
 `required-pr-checks` aggregates the results for branch protection and Mergify. Dependabot covers Cargo (root and
 `tools/`), the Rust toolchain, Actions, Docker and compose; it updates `Cargo.lock` in the same PR.

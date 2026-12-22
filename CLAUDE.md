@@ -174,6 +174,13 @@ Managed by [dbmate](https://github.com/amacneil/dbmate). Migration files in `db/
 `db/schema.sql`. `db/Dockerfile` is the migrations image (dbmate + baked-in migrations, non-root, no schema dump), used
 by compose (with dev overrides), CI and the integration tests. Its `FROM` is the only dbmate pin.
 
+### Container build
+
+The `Dockerfile` compiles dependencies in a cargo-chef stage (`cargo chef cook`), cached until a manifest, the
+lockfile or `rust-toolchain.toml` changes; only the `build` stage's last step sees source changes. The build context is
+an allowlist (`.dockerignore`): a new file the build needs must be added there. cargo-chef's version is the
+`cargo-chef` pin in `tools/Cargo.toml`. CI caches the layers in the GitHub Actions cache, one scope per image.
+
 ### Image pins
 
 Image tags live in `compose.yaml` and the Dockerfiles (Dependabot-tracked) and are copied into workflow `services:`

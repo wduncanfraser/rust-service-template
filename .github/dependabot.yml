@@ -11,7 +11,7 @@ updates:
 - package-ecosystem: "cargo"
   directories:
   - "/"
-  - "/tools"  # openapi-to-rust
+  - "/tools"  # build tools: openapi-to-rust, sqlx-cli, cargo-chef
   schedule:
     interval: "weekly"
     day: "saturday"
