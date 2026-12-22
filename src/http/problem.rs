@@ -19,14 +19,17 @@ pub mod types {
     pub const VALIDATION_FAILED: &str = "https://example.com/errors/unprocessable-entity";
     pub const BAD_REQUEST: &str = "https://example.com/errors/bad-request";
     pub const SERVER_ERROR: &str = "https://example.com/errors/server-error";
+    pub const BAD_GATEWAY: &str = "https://example.com/errors/bad-gateway";
 }
 
 /// Fixed details, for categories where every call site uses the same text. Categories whose detail varies (not
 /// found names the id; bad request says what was wrong) have none.
 pub mod messages {
     pub const UNAUTHORIZED: &str = "Authentication failed, please try again";
+    pub const AUTHENTICATION_REQUIRED: &str = "Authentication required";
     pub const VALIDATION_FAILED: &str = "Request validation failed";
     pub const SERVER_ERROR: &str = "Unhandled error, please try again later";
+    pub const PROVIDER_UNAVAILABLE: &str = "Sign-in provider unavailable, please try again later";
 }
 
 /// The Problem Details media type.
@@ -71,6 +74,26 @@ impl Problem {
     #[must_use]
     pub fn unauthorized() -> Self {
         Self::new(StatusCode::UNAUTHORIZED, types::UNAUTHORIZED, messages::UNAUTHORIZED)
+    }
+
+    /// The 401 for a request without a valid session.
+    #[must_use]
+    pub fn authentication_required() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            types::UNAUTHORIZED,
+            messages::AUTHENTICATION_REQUIRED,
+        )
+    }
+
+    /// The 502 for an identity provider that failed or couldn't be reached: not the user's fault, so not a 401.
+    #[must_use]
+    pub fn provider_unavailable() -> Self {
+        Self::new(
+            StatusCode::BAD_GATEWAY,
+            types::BAD_GATEWAY,
+            messages::PROVIDER_UNAVAILABLE,
+        )
     }
 
     #[must_use]

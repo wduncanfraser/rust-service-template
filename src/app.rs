@@ -80,7 +80,7 @@ impl AppState {
 /// Builds the application router.
 ///
 /// Request flow: server span and metrics → request id → panic recovery → access log → CORS → routes. Under
-/// `/api/v1`: session check (302 to `/login` without one) → the generated router (request validation, then the
+/// `/api/v1`: session check (401 without one) → the generated router (request validation, then the
 /// handler), whose rejections are rewritten into the contract's Problem Details. `/health` and `/metrics` need
 /// no session.
 pub fn router(state: AppState) -> Router {

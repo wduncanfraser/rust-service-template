@@ -19,6 +19,10 @@ pub const SIGNING_KEY: &str = "00112233445566778899aabbccddeeff";
 
 /// The stand-in accepts this authorization code.
 pub const GOOD_CODE: &str = "good-code";
+/// The stand-in's token endpoint fails with a 503 for this authorization code.
+pub const TOKEN_OUTAGE_CODE: &str = "token-outage";
+/// The stand-in exchanges this authorization code for a token its identity endpoint fails with a 503 on.
+pub const IDENTITY_OUTAGE_CODE: &str = "identity-outage";
 /// The stand-in accepts this refresh token.
 pub const GOOD_REFRESH_TOKEN: &str = "good-refresh";
 /// The user the stand-in signs in.
@@ -160,24 +164,28 @@ pub async fn session_cookie(
 pub async fn start_discord() -> DiscordEndpoints {
     async fn token(Form(form): Form<Vec<(String, String)>>) -> (StatusCode, axum::Json<Value>) {
         let field = |name: &str| form.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
-        let accepted = field("client_id") == Some("test-client")
-            && field("client_secret") == Some("test-secret")
-            && match field("grant_type") {
-                Some("authorization_code") => field("code") == Some(GOOD_CODE),
-                Some("refresh_token") => field("refresh_token") == Some(GOOD_REFRESH_TOKEN),
-                _ => false,
-            };
-        if !accepted {
-            return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid_grant"})));
-        }
-        let response =
-            json!({"access_token": "discord-access", "refresh_token": "discord-refresh", "expires_in": 604_800});
+        let client_ok = field("client_id") == Some("test-client") && field("client_secret") == Some("test-secret");
+        let access_token = match (field("grant_type"), field("code"), field("refresh_token")) {
+            (Some("authorization_code"), Some(TOKEN_OUTAGE_CODE), _) => {
+                return (StatusCode::SERVICE_UNAVAILABLE, axum::Json(Value::Null));
+            }
+            (Some("authorization_code"), Some(GOOD_CODE), _) | (Some("refresh_token"), _, Some(GOOD_REFRESH_TOKEN))
+                if client_ok =>
+            {
+                "discord-access"
+            }
+            (Some("authorization_code"), Some(IDENTITY_OUTAGE_CODE), _) if client_ok => "identity-outage-access",
+            _ => return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid_grant"}))),
+        };
+        let response = json!({"access_token": access_token, "refresh_token": "discord-refresh", "expires_in": 604_800});
         (StatusCode::OK, axum::Json(response))
     }
 
     async fn identity(headers: HeaderMap) -> (StatusCode, axum::Json<Value>) {
-        if headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) != Some("Bearer discord-access") {
-            return (StatusCode::UNAUTHORIZED, axum::Json(Value::Null));
+        match headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+            Some("Bearer discord-access") => {}
+            Some("Bearer identity-outage-access") => return (StatusCode::SERVICE_UNAVAILABLE, axum::Json(Value::Null)),
+            _ => return (StatusCode::UNAUTHORIZED, axum::Json(Value::Null)),
         }
         let expires = (Utc::now() + TimeDelta::days(7)).to_rfc3339();
         let response =
