@@ -6,8 +6,7 @@ services:
     cpus: 2
     mem_limit: 256m
     env_file:
-    - path: .env
-      required: false
+    - .env
     environment:
       DATABASE_URL: postgres://db:5432/todo?sslmode=disable
       DATABASE_POOLSIZE: 10

@@ -89,13 +89,9 @@ The service listens on `http://localhost:8080`; the API is under `/api/v1`, and 
 publishes Postgres on 5432, Valkey on 6379 and OpenFGA's gRPC API on 8081.
 
 Signing in needs a Discord application (Discord Developer Portal → Applications) with
-`http://localhost:8080/callback` as a redirect URL. Put its credentials in a git-ignored `.env`, which compose loads if
-present:
-
-```bash
-AUTHENTICATION_OAUTH_CLIENTID=...
-AUTHENTICATION_OAUTH_CLIENTSECRET=...
-```
+`http://localhost:8080/callback` as a redirect URL. Copy `.env.example` to `.env` (git-ignored) and fill in the
+credentials. Compose won't start the service without `.env`; a local run doesn't read it, so export it first:
+`set -a; . ./.env; set +a`.
 
 Then open `http://localhost:8080/login`.
 
