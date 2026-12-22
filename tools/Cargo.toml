@@ -9,5 +9,6 @@ publish = false
 [dependencies]
 cargo-chef = "=0.1.78"
 cargo-deny = "=0.22.3"
+cargo-llvm-cov = "=0.9.4"
 openapi-to-rust = "=0.26.0"
 sqlx-cli = "=0.9.1"
