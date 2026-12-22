@@ -91,6 +91,7 @@ impl TestContext {
             authenticator: Authenticator::new(&config.authentication, self.sessions(), provider),
             monitoring: Monitoring::new(metrics, self.pool.clone(), self.valkey.clone()),
             cors: config.cors,
+            max_body_bytes: config.server.max_body_bytes,
         })
     }
 

@@ -34,7 +34,7 @@ pub struct UpdateTodoListRequest {
         default,
         deserialize_with = "tri_state_serde::deserialize"
     )]
-    pub description: Option<Option<TodoListDescription>>,
+    pub description: Option<Option<NullableTodoListDescription>>,
     pub name: TodoListName,
 }
 impl UpdateTodoListRequest {
@@ -66,7 +66,7 @@ impl UpdateTodoListRequestBuilder {
     #[doc = concat!(
         "Set the optional nullable `", "description", "` request field to a value."
     )]
-    pub fn description(mut self, description: TodoListDescription) -> Self {
+    pub fn description(mut self, description: NullableTodoListDescription) -> Self {
         self.value.description = Some(Some(description));
         self
     }
@@ -132,12 +132,8 @@ pub struct TodoListResponse {
     ///The id of the user who created this todo list.
     #[serde(rename = "createdBy")]
     pub created_by: String,
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        default,
-        deserialize_with = "tri_state_serde::deserialize"
-    )]
-    pub description: Option<Option<TodoListDescription>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<TodoListDescription>,
     pub id: TodoListId,
     pub name: TodoListName,
     #[serde(rename = "updatedAt")]
@@ -147,6 +143,8 @@ pub struct TodoListResponse {
 pub type UpdatedAt = chrono::DateTime<chrono::Utc>;
 ///The unique identifier of the Todo.
 pub type TodoListId = String;
+///An optional description of the Todo list.
+pub type TodoListDescription = String;
 ///Date and time which is set automatically when the resource is created.
 pub type CreatedAt = chrono::DateTime<chrono::Utc>;
 ///Paginated Results with metadata describing the page
@@ -173,7 +171,7 @@ pub struct CreateTodoListRequest {
         default,
         deserialize_with = "tri_state_serde::deserialize"
     )]
-    pub description: Option<Option<TodoListDescription>>,
+    pub description: Option<Option<NullableTodoListDescription>>,
     pub name: TodoListName,
 }
 impl CreateTodoListRequest {
@@ -205,7 +203,7 @@ impl CreateTodoListRequestBuilder {
     #[doc = concat!(
         "Set the optional nullable `", "description", "` request field to a value."
     )]
-    pub fn description(mut self, description: TodoListDescription) -> Self {
+    pub fn description(mut self, description: NullableTodoListDescription) -> Self {
         self.value.description = Some(Some(description));
         self
     }
@@ -228,8 +226,8 @@ impl CreateTodoListRequestBuilder {
 }
 ///The name of the Todo list.
 pub type TodoListName = String;
-///An optional description of the Todo list.
-pub type TodoListDescription = String;
+///An optional description of the Todo list. `null` is the same as leaving it out.
+pub type NullableTodoListDescription = String;
 ///RFC 9457 compliant error response
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ApiProblem {

@@ -3,19 +3,21 @@
 use std::any::Any;
 use std::time::Instant;
 
-use axum::extract::Request;
-use axum::http::{HeaderName, HeaderValue};
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::http::{HeaderName, HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 
-use crate::http::problem::Problem;
+use crate::http::problem::{Problem, messages};
 
 /// Carries the request id in both directions.
 pub const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
 /// Generated ids are 16 random bytes in hex: 32 characters.
 const REQUEST_ID_BYTES: usize = 16;
 /// The longest request id accepted from a client.
-const MAX_REQUEST_ID_LENGTH: usize = 64;
+const MAX_REQUEST_ID_LENGTH: usize = 128;
 
 tokio::task_local! {
     static REQUEST_ID: String;
@@ -45,18 +47,41 @@ pub async fn request_id(request: Request, next: Next) -> Response {
     response
 }
 
-/// Bounds what a client may supply, so ids are safe to log and echo back: 1 to 64 of `A-Z a-z 0-9 . _ -`.
+/// Bounds what a client may supply, so ids are safe to log and echo back: 1 to 128 of `A-Z a-z 0-9 . _ + / = -`.
+/// `+/=` keep base64 ids from proxies.
 fn is_valid_request_id(id: &str) -> bool {
     (1..=MAX_REQUEST_ID_LENGTH).contains(&id.len())
         && id
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'/' | b'=' | b'-'))
 }
 
 fn new_request_id() -> String {
     let mut bytes = [0u8; REQUEST_ID_BYTES];
     getrandom::fill(&mut bytes).expect("the OS random number generator is available");
     hex::encode(bytes)
+}
+
+/// Caps a request body at `max_bytes`: a larger one is a 413, whether or not it declares its length. The body
+/// is read here, so the layers after this one see it buffered.
+pub async fn limit_body(State(max_bytes): State<usize>, request: Request, next: Next) -> Response {
+    let declared = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok());
+    if declared.is_some_and(|length| length > max_bytes) {
+        return Problem::body_too_large().into_response();
+    }
+    let (parts, body) = request.into_parts();
+    match Limited::new(body, max_bytes).collect().await {
+        Ok(collected) => {
+            next.run(Request::from_parts(parts, Body::from(collected.to_bytes())))
+                .await
+        }
+        Err(error) if error.is::<LengthLimitError>() => Problem::body_too_large().into_response(),
+        Err(_) => Problem::bad_request(messages::MALFORMED_REQUEST).into_response(),
+    }
 }
 
 /// Logs one line per request once it completes.
@@ -94,8 +119,10 @@ mod tests {
     #[test]
     fn request_ids_are_bounded() {
         assert!(is_valid_request_id("abc-123_X.y"));
+        assert!(is_valid_request_id("a+b/c="));
+        assert!(is_valid_request_id(&"a".repeat(128)));
         assert!(!is_valid_request_id(""));
-        assert!(!is_valid_request_id(&"a".repeat(65)));
+        assert!(!is_valid_request_id(&"a".repeat(129)));
         assert!(!is_valid_request_id("has space"));
         assert!(!is_valid_request_id("new\nline"));
         assert_eq!(new_request_id().len(), 32);

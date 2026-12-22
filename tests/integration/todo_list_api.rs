@@ -19,6 +19,7 @@ pub fn tests() -> Vec<Test> {
         lists_are_paged,
         paging_bounds_are_400,
         unknown_and_malformed_ids_are_404,
+        only_canonical_ids_are_accepted,
         another_users_list_is_404,
         update_clears_description_with_null,
         delete_removes_the_list_and_its_todos,
@@ -26,6 +27,7 @@ pub fn tests() -> Vec<Test> {
         unknown_routes_are_problem_404,
         request_ids_are_echoed,
         wrong_methods_are_problem_405,
+        request_bodies_are_capped,
         cors_allows_the_configured_hosts,
     )
 }
@@ -53,7 +55,7 @@ async fn creates_a_list(cx: TestContext) {
     assert_eq!(list["createdBy"], alice.as_str());
 
     let without = create(&client, json!({"name": "Errands"})).await;
-    assert!(without.get("description").is_none_or(Value::is_null), "{without}");
+    assert!(without.get("description").is_none(), "{without}");
 }
 
 async fn schema_violations_are_400(cx: TestContext) {
@@ -219,10 +221,61 @@ async fn request_ids_are_echoed(cx: TestContext) {
     assert_eq!(response.body["instance"], "urn:request:trace-me.1");
 
     let request = Request::get(LISTS)
+        .header("x-request-id", "a+b/c=")
+        .body(Body::empty())
+        .expect("request");
+    assert_eq!(client.request(request).await.header("x-request-id"), "a+b/c=");
+
+    let request = Request::get(LISTS)
         .header("x-request-id", "no spaces")
         .body(Body::empty())
         .expect("request");
     assert_ne!(client.request(request).await.header("x-request-id"), "no spaces");
+}
+
+async fn only_canonical_ids_are_accepted(cx: TestContext) {
+    let client = cx.signed_in(&user()).await;
+    let list = create(&client, json!({"name": "Ids"})).await;
+    let id: Uuid = list["id"].as_str().expect("id").parse().expect("uuid");
+
+    let upper = id.hyphenated().to_string().to_uppercase();
+    assert_eq!(client.get(&format!("{LISTS}/{upper}")).await.status, 200);
+    for other in [id.simple().to_string(), id.braced().to_string(), id.urn().to_string()] {
+        let response = client.get(&format!("{LISTS}/{other}")).await;
+        response.assert_problem(404, "not-found");
+    }
+}
+
+async fn request_bodies_are_capped(cx: TestContext) {
+    const LIMIT: usize = 1024 * 1024;
+    let client = cx.signed_in(&user()).await;
+    let body = |name_length: usize| format!(r#"{{"name":"{}"}}"#, "a".repeat(name_length));
+    let post = |body: Body, length: Option<usize>| {
+        let request = Request::post(LISTS).header("content-type", "application/json");
+        let request = match length {
+            Some(length) => request.header("content-length", length),
+            None => request,
+        };
+        request.body(body).expect("request")
+    };
+
+    let over = body(LIMIT);
+    let declared = client.request(post(Body::from(over.clone()), Some(over.len()))).await;
+    declared.assert_problem(413, "bad-request");
+    assert_eq!(declared.body["detail"], "Request body too large");
+
+    // Without a Content-Length the body is cut off as it's read.
+    client
+        .request(post(Body::from(over), None))
+        .await
+        .assert_problem(413, "bad-request");
+
+    // At the limit the body is read, and the name's length is what's wrong.
+    let at_limit = body(LIMIT - r#"{"name":""}"#.len());
+    let response = client
+        .request(post(Body::from(at_limit.clone()), Some(at_limit.len())))
+        .await;
+    assert_eq!(response.status, 422, "{response:?}");
 }
 
 async fn wrong_methods_are_problem_405(cx: TestContext) {
