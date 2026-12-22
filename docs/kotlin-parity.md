@@ -29,9 +29,12 @@ The files were copied from go-service-template and match Go byte for byte, excep
 reason.
 
 Environment variables have the same names and defaults as Go's, including `SERVER_PORT`, `SERVER_SHUTDOWN_TIMEOUT`
-and `LOG_LEVEL`. Kotlin differs in three ways: its `DATABASE_URL` default is an R2DBC URL
-(`r2dbc:postgresql://localhost:5432/todo`), its shutdown settings are `KTOR_SHUTDOWN_GRACE_PERIOD` and
-`KTOR_SHUTDOWN_TIMEOUT`, and it has no `SERVER_PORT` or `LOG_LEVEL`.
+and `LOG_LEVEL`. Kotlin differs in two ways: its `DATABASE_URL` default is an R2DBC URL
+(`r2dbc:postgresql://localhost:5432/todo`), and its shutdown settings are `KTOR_SHUTDOWN_GRACE_PERIOD` and
+`KTOR_SHUTDOWN_TIMEOUT` instead of `SERVER_SHUTDOWN_TIMEOUT`.
+
+Logs are one JSON object per line on stdout in all three, with the request id and trace id on lines written during a
+request. Other field names follow each library (`tracing` here, `slog` in Go, logstash-logback-encoder in Kotlin).
 
 Compose has the same services and images. It publishes OpenFGA's gRPC port (8081) instead of its HTTP port, since the
 Rust client uses gRPC; `OPENFGA_APIURL` therefore points at the gRPC endpoint.
@@ -106,8 +109,11 @@ These don't change behavior:
 - **HTTP tests.** Rust sends requests through the router in process (`tower::ServiceExt::oneshot`); Kotlin uses Ktor's
   `testApplication`, Go an `httptest.Server`.
 - **Dependency checks.** Rust runs cargo-deny (advisories, licences, banned crates, sources); Kotlin submits its
-  Gradle dependency graph so Dependabot alerts cover it, and Go relies on Dependabot alone. GitHub reads `Cargo.lock`
+  Gradle dependency graph so Dependabot alerts cover it, and Go runs govulncheck. GitHub reads `Cargo.lock`
   directly, so Rust needs no graph submission.
+- **Test results in Codecov.** Kotlin and Go upload JUnit results for flaky-test tracking; Rust uploads coverage only.
+  Stable libtest has no JUnit or JSON output, and cargo-nextest runs each test in its own process, which would start
+  the integration tests' shared containers once per test.
 - **Atomic tuple writes.** All three write tuples inside the database transaction. In Rust a failed write returns
   early with `?`, which drops the uncommitted transaction and so rolls it back.
 
