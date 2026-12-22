@@ -1,8 +1,9 @@
-# Only what `cargo build --bin rust-service-template` needs is sent to the build context.
+# Only what `cargo build --bin rust-service-template` needs is sent to the build context, plus the cargo-chef pin.
 *
 !Cargo.toml
 !Cargo.lock
 !rust-toolchain.toml
+!tools/Cargo.toml
 !.cargo/config.toml
 !.sqlx/
 !src/

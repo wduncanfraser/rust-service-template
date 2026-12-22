@@ -88,6 +88,45 @@ async fn metrics_cover_http_database_and_pool(cx: TestContext) {
     assert!(!unmatched.contains("http_route"), "{unmatched}");
 }
 
+/// Installs a global subscriber that records nothing but tells tracing every span and event site is "sometimes"
+/// wanted. Call it before any test runs.
+///
+/// Telemetry tests install their subscriber for their own thread (`set_default`) while other tests run in parallel
+/// without one. tracing caches, per site, whether any subscriber wants it, computed when the site is first reached.
+/// If another test installs a subscriber while that computation is in flight, the stale result ("never") can be
+/// stored after the update, and the site then stays disabled for the rest of the run, so a test misses its spans.
+/// With this subscriber in the mix a site's cached interest is never "never": each span asks the current thread's
+/// subscriber whether it's enabled.
+pub fn install_interest_floor() {
+    tracing::subscriber::set_global_default(InterestFloor).expect("no global subscriber is installed yet");
+}
+
+struct InterestFloor;
+
+impl tracing::Subscriber for InterestFloor {
+    fn register_callsite(&self, _: &'static tracing::Metadata<'static>) -> tracing::subscriber::Interest {
+        tracing::subscriber::Interest::sometimes()
+    }
+
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        false
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, _: &tracing::Event<'_>) {}
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
 /// Records this thread's spans in memory while the returned guard lives.
 fn record_spans() -> (InMemorySpanExporter, tracing::subscriber::DefaultGuard) {
     let exporter = InMemorySpanExporter::default();

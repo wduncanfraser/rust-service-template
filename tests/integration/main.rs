@@ -40,6 +40,7 @@ fn all_tests() -> Vec<Test> {
 }
 
 fn main() -> ExitCode {
+    observability::install_interest_floor();
     let args = Arguments::from_args();
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     // Listing tests (`--list`) needs no containers.
