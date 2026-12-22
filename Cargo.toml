@@ -25,7 +25,8 @@ chrono = "0.4"
 getrandom = "0.4"
 hex = "0.4"
 hmac = "0.13"
-humantime = "2"
+# Durations in the configuration (`15s`). Without time zone support, which the service doesn't need.
+jiff = { version = "1", default-features = false, features = ["std"] }
 # OpenFGA over gRPC (tonic). No TLS features: enable `tls-rustls` to reach OpenFGA over https.
 openfga-client = "0.7"
 # OpenTelemetry: `tracing` spans exported as OpenTelemetry spans, and metrics, scraped on /metrics or pushed over

@@ -180,7 +180,9 @@ impl Config {
                     v.parse().map_err(|e| format!("{e}"))
                 })?,
                 shutdown_timeout: var(&lookup, "SERVER_SHUTDOWN_TIMEOUT", "15s", |v| {
-                    humantime::parse_duration(v).map_err(|e| e.to_string())
+                    v.parse::<jiff::SignedDuration>()
+                        .map_err(|e| e.to_string())
+                        .and_then(|d| Duration::try_from(d).map_err(|_| "must not be negative".to_owned()))
                 })?,
             },
             cors: Cors {
@@ -319,6 +321,21 @@ mod tests {
         assert_eq!(config.server.port, 9090);
         assert_eq!(config.server.shutdown_timeout, Duration::from_secs(60));
         assert_eq!(config.log_level, "debug");
+    }
+
+    #[test]
+    fn shutdown_timeout_accepts_common_duration_forms() {
+        for (value, seconds) in [("15s", 15), ("2m", 120), ("1m 30s", 90), ("1h", 3600), ("PT45S", 45)] {
+            let config = config(&[("SERVER_SHUTDOWN_TIMEOUT", value)]).expect(value);
+            assert_eq!(config.server.shutdown_timeout, Duration::from_secs(seconds), "{value}");
+        }
+        for value in ["-5s", "soon"] {
+            let error = config(&[("SERVER_SHUTDOWN_TIMEOUT", value)]).expect_err(value);
+            assert!(
+                error.to_string().starts_with("invalid SERVER_SHUTDOWN_TIMEOUT"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

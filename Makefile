@@ -1,7 +1,7 @@
-# Developer tasks. The Rust toolchain is pinned in rust-toolchain.toml; code-generation tools are
-# pinned in tools/Cargo.toml and installed into .tools/ on first use.
+# Developer tasks. The Rust toolchain is pinned in rust-toolchain.toml; code-generation tools and cargo-deny
+# are pinned in tools/Cargo.toml and installed into .tools/ on first use.
 
-.PHONY: build test test-integration test-all lint lint-fix generate generate-api generate-db \
+.PHONY: build test test-integration test-all lint lint-fix deny generate generate-api generate-db \
 	contracts-lint contracts-build run
 
 build: ## Compile the workspace
@@ -22,6 +22,12 @@ lint: ## Formatting and static analysis
 lint-fix: ## Format, and apply clippy's suggested fixes
 	cargo fmt --all
 	cargo clippy --workspace --all-targets --fix --allow-dirty -- -D warnings
+
+# Which cargo-deny checks `make deny` runs; all by default. CI runs advisories in a job of their own.
+DENY_CHECKS ?= advisories bans licenses sources
+
+deny: ## Dependency checks: advisories, licences, banned crates, sources (deny.toml)
+	"$$(scripts/install-tool.sh cargo-deny cargo-deny --locked)" check $(DENY_CHECKS)
 
 generate: generate-api generate-db ## Regenerate all generated code
 

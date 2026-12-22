@@ -10,6 +10,7 @@ make test              # unit tests
 make test-integration  # integration tests (Docker; Testcontainers)
 make lint              # rustfmt --check + clippy -D warnings (what CI runs)
 make lint-fix          # format + apply clippy fixes
+make deny              # cargo-deny: advisories, licences, bans, sources (DENY_CHECKS=... for a subset)
 make generate-api      # regenerate api/src/generated from api/openapi/todo.yaml
 make generate-db       # regenerate .sqlx/ (needs `docker compose up db dbmate`)
 make contracts-lint    # lint contracts/ (Docker)
@@ -173,6 +174,15 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
 Managed by [dbmate](https://github.com/amacneil/dbmate). Migration files in `db/migrations/`, schema dump in
 `db/schema.sql`. `db/Dockerfile` is the migrations image (dbmate + baked-in migrations, non-root, no schema dump), used
 by compose (with dev overrides), CI and the integration tests. Its `FROM` is the only dbmate pin.
+
+### Dependency checks
+
+`deny.toml` configures cargo-deny (`make deny`; pinned in `tools/Cargo.toml`). A new dependency must have a licence on
+the allowlist (permissive only) and come from crates.io; OpenSSL is banned (TLS is rustls, and the runtime image has no
+libssl). CI requires licences, bans and sources; advisories run in `deny-advisories`, which isn't required. To accept
+an advisory, add its id to `[advisories] ignore` with a reason, in a PR of its own. chrono is ignored that way: it's
+unmaintained, and the service, its database mapping and the generated API types still use it until they move to jiff
+(jiff-sqlx for the database). Use jiff for new date-time handling that doesn't touch those types.
 
 ### Container build
 

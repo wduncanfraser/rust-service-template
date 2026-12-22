@@ -86,6 +86,9 @@ These don't change behavior:
   which Rust trait impls can't do).
 - **HTTP tests.** Rust sends requests through the router in process (`tower::ServiceExt::oneshot`); Kotlin uses Ktor's
   `testApplication`, Go an `httptest.Server`.
+- **Dependency checks.** Rust runs cargo-deny (advisories, licences, banned crates, sources); Kotlin submits its
+  Gradle dependency graph so Dependabot alerts cover it, and Go relies on Dependabot alone. GitHub reads `Cargo.lock`
+  directly, so Rust needs no graph submission.
 - **Atomic tuple writes.** All three write tuples inside the database transaction. In Rust a failed write returns
   early with `?`, which drops the uncommitted transaction and so rolls it back.
 
