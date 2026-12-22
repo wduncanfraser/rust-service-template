@@ -1,5 +1,5 @@
-# Pins the code-generation tools, so Dependabot can update them. Never built: scripts/install-tool.sh
-# reads the versions below and installs those exact releases into .tools/.
+# Pins the build tools, so Dependabot can update them. Never built: scripts/install-tool.sh reads the versions
+# below and installs those exact releases into .tools/, and the Dockerfile installs cargo-chef from its pin.
 [package]
 name = "tools"
 version = "0.0.0"
@@ -7,5 +7,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
+cargo-chef = "=0.1.78"
 openapi-to-rust = "=0.26.0"
 sqlx-cli = "=0.9.1"
