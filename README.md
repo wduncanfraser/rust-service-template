@@ -3,12 +3,9 @@
 A Rust web service template with an API-first (OpenAPI) design. The example domain is a small Todo API (todo lists,
 and todos within them).
 
-This template has Kotlin and Go siblings that serve the same API on the same schema. See
-[docs/kotlin-parity.md](docs/kotlin-parity.md) if you maintain them; delete that file if you don't.
-
 ## Tech Stack
 
-- **HTTP:** [axum](https://github.com/tokio-rs/axum) 0.8 on Tokio.
+- **HTTP:** [axum](https://github.com/tokio-rs/axum) on Tokio.
 - **API code generation:** [openapi-to-rust](https://github.com/gpu-cli/openapi-to-rust) generates the request and
   response types, one trait per tag, and an axum router that validates requests against the spec.
 - **Database:** PostgreSQL through [sqlx](https://github.com/launchbadge/sqlx), with every query checked against the
@@ -26,7 +23,7 @@ This template has Kotlin and Go siblings that serve the same API on the same sch
   OTLP, with process and Tokio runtime metrics; `/health`.
 - **Tests:** unit tests next to the code; integration tests against real containers with
   [testcontainers](https://github.com/testcontainers/testcontainers-rs).
-- **Toolchain:** Rust 1.100.1, pinned in `rust-toolchain.toml`.
+- **Toolchain:** pinned in `rust-toolchain.toml`.
 
 ## Layout
 
@@ -81,9 +78,13 @@ Environment variables; unset ones take the defaults.
 ## Running Locally
 
 ```bash
-make run              # the service alone
-docker compose up     # the service plus Postgres, Valkey, OpenFGA, migrations and FGA provisioning
+# Dependencies: Postgres, Valkey, OpenFGA; then migrations and FGA provisioning
+docker compose up db valkey dbmate openfga-migrate openfga fga-provision
+
+make run              # the service
 ```
+
+Or run everything, the service included, with `docker compose up`.
 
 The service listens on `http://localhost:8080`; the API is under `/api/v1`, and Swagger UI at `/swagger`. Compose
 publishes Postgres on 5432, Valkey on 6379 and OpenFGA's gRPC API on 8081.
@@ -162,43 +163,28 @@ working tree's `db/` and writes `db/schema.sql` back after migrating.
 
 ## Data Layer
 
-Each feature module has a `domain` module (the stored types, and what the repository writes) and a `repository`
-module of async functions, one per query:
+Each feature module has a `domain` module and a `repository` module of async functions, one per query, returning
+`RepositoryResult<T>`. A repository function takes a `&mut PgConnection` (a pooled connection, or `&mut *tx`), so the
+service decides the transaction boundary.
 
-- **Connections.** A repository function takes a `&mut PgConnection`: a pooled connection, or `&mut *tx` inside a
-  transaction. The service decides the transaction boundary. Functions that lock rows take a `&mut PgTransaction`
-  instead, since a row lock outside a transaction ends at once.
-- **Errors.** Every function returns `RepositoryResult<T>`. `RepositoryError` separates a missing row (`NotFound`), a
-  constraint violation (a foreign key, for example), a lock timeout, a statement that changed more rows than expected,
-  and any other database failure.
-- **Locking.** `get_for_update` reads a row `FOR UPDATE` under a `SET LOCAL lock_timeout` of 5 seconds, so a contended
-  lock becomes `RepositoryError::LockTimeout` instead of holding a pooled connection indefinitely.
-- **Paged listings** run a count query and a page query. Run them in `core::database::begin_read_snapshot`, a
-  `REPEATABLE READ READ ONLY` transaction: under Postgres's default isolation each statement takes a new snapshot, so a
-  concurrent write could make the total disagree with the rows.
-- **Static queries.** Every query is a `query!`/`query_as!` macro, checked at compile time. Optional filters are
-  nullable parameters (`$2::bool IS NULL OR ...`); for a search with many optional criteria, build the query with
-  `sqlx::QueryBuilder`, which is checked only at run time.
-- **Todos are always matched on their id and their list id.** Authorization resolves a todo's permissions through its
-  real parent list, whatever list id the URL names, so this match is what stops acting on a permitted todo through
-  another list.
+- **Locking.** `get_for_update` reads a row `FOR UPDATE` under a 5-second `lock_timeout`, so a contended lock becomes
+  `RepositoryError::LockTimeout` instead of holding a pooled connection.
+- **Paged listings** run their count and page queries in `core::database::begin_read_snapshot`, a `REPEATABLE READ
+  READ ONLY` transaction, so the total always agrees with the rows.
+- **Queries** are `query!`/`query_as!` macros, checked at compile time. Optional filters are nullable parameters
+  (`$2::bool IS NULL OR ...`); for many optional criteria, use `sqlx::QueryBuilder`, which is checked only at run time.
+- **Todos are always matched on their id and their list id.** Authorization resolves a todo through its real parent
+  list, whatever list id the URL names, so this match stops acting on a permitted todo through another list.
 
 ## Services
 
-Each feature module has a `service` with one method per operation, called on behalf of a user (`TodoListService`,
-`TodoService`). A service validates its input, checks permissions, and runs the repository calls in a transaction:
+Each feature module has a `service` with one method per operation, called on behalf of a user. A service validates its
+input (`core::validation`), checks permissions, and runs the repository calls in a transaction. It returns one error
+enum per module (`TodoListError`, `TodoError`).
 
-- **Checks come before the transaction.** A pooled database connection is never held across an OpenFGA call.
-- **Tuple writes come inside it.** Creating a list writes its `owner` tuple, and creating a todo its `parent_list`
-  tuple, before the transaction commits. If the write fails, the row is rolled back: nothing is saved that nobody can
-  reach. Deletes remove the tuples the same way.
-- **Errors are one enum per module** (`TodoListError`, `TodoError`): `NotFound` (the resource doesn't exist, or the
-  user has no access to it), `Forbidden` (the user can read it but lacks the permission), `Invalid` (with every failed
-  field rule) and `Unexpected` (the database or OpenFGA failed). `TodoError` also has `ListNotFound`, for operations on
-  a list's todos.
-- **Validation** (`core::validation`) is a small rule-based validator. Rules shared across modules, such as
-  `item_name()`, live there; a module's own rules sit next to its input types. The generated router already rejects
-  requests that break the spec; these checks guard the service itself.
+- **Checks come before the transaction**, so a pooled connection is never held across an OpenFGA call.
+- **Tuple writes come inside it.** Creating a list writes its `owner` tuple before the commit; if the write fails, the
+  row rolls back, so nothing is saved that nobody can reach. Deletes remove tuples the same way.
 
 ## Authorization
 
@@ -243,15 +229,11 @@ browser holds only its id, signed.
 - **`GET /logout`** deletes the session and the cookie, and redirects to `/login`.
 - **`GET /sessions`** lists the signed-in user's live sessions as `{userId, expiration}`. Tokens never leave the server.
 
-Sessions are stored as JSON at `session:<id>` and expire with the user's token. Each user's sessions are also indexed in
-the sorted set `user:<user-id>:sessions`, scored by expiry, which `/sessions` reads (pruning expired entries). The
-cookie holds `<id>/<hex HMAC-SHA256 of id>`, keyed by `AUTHENTICATION_SESSIONSIGNINGKEY`, and expires with the session.
+Sessions expire with the user's token. The cookie holds the session id, signed with `AUTHENTICATION_SESSIONSIGNINGKEY`.
 
-`/api/v1` and `/sessions` require a session. The middleware (`authn::require_session`) verifies the cookie's signature,
-loads the session, and redirects to `/login` if either fails. Within a day of expiry it refreshes the tokens first and
-re-issues the cookie; if that fails, the user signs in again. Handlers read the user with `authn::current_user()`,
-which the middleware sets for the request (a `tokio::task_local!`), because the generated trait methods receive only
-the parsed parameters.
+`/api/v1` and `/sessions` require a session: `authn::require_session` redirects to `/login` without a valid one, and
+within a day of expiry refreshes the tokens and re-issues the cookie. Handlers read the user with
+`authn::current_user()`.
 
 ## Observability
 
@@ -263,21 +245,11 @@ the parsed parameters.
   ...) and the OAuth provider. Instrumentation only creates `tracing` spans (`#[tracing::instrument]` on repository
   and session-store functions); `telemetry::init` turns them into OpenTelemetry spans. Only this crate's spans are
   exported, not the debug spans of libraries such as hyper.
-- **Metrics** are OpenTelemetry instruments, named by the semantic conventions. By default they're served in
-  Prometheus format at `/metrics`, where the names gain units and dots become underscores:
-  - `http_server_request_duration_seconds` (labels `http_request_method`, `http_response_status_code`, and
-    `http_route` when a route matched, so unknown paths can't grow the label set);
-  - `db_client_operation_duration_seconds` (labels `db_system_name`, `db_operation_name`, `db_collection_name`),
-    derived from the Postgres and Valkey spans by `telemetry::SpanMetricsLayer`;
-  - `db_client_connection_count` (by `db_client_connection_state`, `idle` or `used`) and `db_client_connection_max`
-    for the Postgres pool;
-  - `process_*` (CPU time, memory, threads, open file descriptors, disk I/O; Linux only), from
-    [opentelemetry-instrumentation-process](https://github.com/sandhose/opentelemetry-instrumentation-process), and
-    `tokio_*` (workers, alive tasks, queue depths, busy time), from `opentelemetry-instrumentation-tokio`;
-  - `target_info`, carrying the resource (`service_name`, SDK version).
-
-  `OTEL_METRICS_EXPORTER=otlp` pushes them to the OTLP endpoint instead, every 60 s (`OTEL_METRIC_EXPORT_INTERVAL`,
-  in ms), and `/metrics` answers 404; `prometheus,otlp` does both.
+- **Metrics** are OpenTelemetry instruments named by the semantic conventions: HTTP request duration, database
+  operation duration (derived from the Postgres and Valkey spans), Postgres pool connections, and process (Linux
+  only) and Tokio runtime metrics. They're served in Prometheus format at `/metrics` by default;
+  `OTEL_METRICS_EXPORTER=otlp` pushes them to the OTLP endpoint instead (every 60 s, `OTEL_METRIC_EXPORT_INTERVAL`),
+  and `prometheus,otlp` does both.
 - **Health.** `/health` pings Postgres and Valkey (2 s timeout each): 200 with
   `{"status":"up","details":{"postgres":{"status":"up"},"valkey":{"status":"up"}}}`, or 503 with the failing check
   `down`. Results are reused for a second, so a burst of probes can't hammer the dependencies. Failures are logged,
@@ -312,24 +284,14 @@ in that module's `tests![...]`. `TestContext` has the test's `pool`, the `author
 the services. For HTTP tests, `cx.signed_in(user)` returns a client with a stored session (`cx.anonymous()`, one
 without); it sends requests through the whole router in process, no port needed.
 
-Tests that inspect telemetry install a `tracing` subscriber for their own thread only
-(`tracing::subscriber::set_default`): the request runs on the test's thread, so its spans are captured, and parallel
-tests are unaffected. Metrics need no such care: each test passes its own `telemetry::Metrics` to the app. `tests/integration/observability.rs` checks that a request's Postgres,
-Valkey and OpenFGA spans share its trace, that consecutive requests get separate traces, and that an incoming
-`traceparent` is continued.
+`tests/integration/observability.rs` checks that a request's Postgres, Valkey and OpenFGA spans share its trace, that
+consecutive requests get separate traces, and that an incoming `traceparent` is continued.
 
 ## Container
 
-The `Dockerfile` builds a release binary on `rust:<version>-slim-trixie` and copies it into
-`gcr.io/distroless/cc-debian13:nonroot`: glibc and libgcc only, no shell or package manager, running as a non-root
-user. The build uses the toolchain in `rust-toolchain.toml`, installing it if the base image is older, and checks
-queries against `.sqlx/`, so it needs no database.
-
-Dependencies compile in their own layer, with [cargo-chef](https://github.com/LukeMathWalker/cargo-chef): a `planner`
-stage reduces the workspace to a recipe (manifests, lockfile, toolchain), and the `build` stage runs `cargo chef cook`
-on it before copying in the sources. A change to the service's code reuses that layer and rebuilds only the service;
-a dependency or toolchain change rebuilds it. cargo-chef's version is pinned in `tools/Cargo.toml`. CI keeps the
-layers in the GitHub Actions cache (one scope per image).
+The `Dockerfile` builds a release binary and copies it into `gcr.io/distroless/cc-debian13:nonroot` (no shell or
+package manager, non-root). It checks queries against `.sqlx/`, so it needs no database. Dependencies compile in their
+own [cargo-chef](https://github.com/LukeMathWalker/cargo-chef) layer, so a code change rebuilds only the service.
 
 ## Continuous Integration
 
@@ -351,6 +313,13 @@ layers in the GitHub Actions cache (one scope per image).
 
 `required-pr-checks` aggregates the results for branch protection and Mergify. Dependabot covers Cargo (root and
 `tools/`), the Rust toolchain, Actions, Docker and compose; it updates `Cargo.lock` in the same PR.
+
+Merges go through a [Mergify](https://mergify.com/) merge queue (`.mergify.yml`): each PR is re-tested against the
+latest `main` before it lands. Dependabot PRs that state a patch or minor update queue automatically once green; major
+updates, updates without that metadata (such as compose image bumps) and all other PRs are queued with
+`@mergifyio queue`. The queue needs the Mergify GitHub App installed on the repository
+([GitHub Marketplace](https://github.com/marketplace/mergify)); without it, `.mergify.yml` is inert and PRs merge by
+hand.
 
 Container images are pinned in `compose.yaml` and the Dockerfiles, which Dependabot updates, and copied into
 integration tests (`tests/`) and the workflow's `services:`, which it can't see. `scripts/check-image-pins.sh` fails CI

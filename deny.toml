@@ -6,10 +6,10 @@
 # an unmaintained crate unless it's listed here with the reason it stays.
 yanked = "deny"
 ignore = [
-  # chrono is unmaintained (soft-deprecated in favour of jiff). The service, its database mapping and the
-  # generated API types still use it; moving them to jiff (jiff-sqlx for the database) removes this entry.
-  # openfga-client also depends on chrono, which only matters while one of our own crates does too.
-  { id = "RUSTSEC-2026-0543", reason = "the service still uses chrono; moving to jiff is planned" },
+  # chrono is unmaintained (soft-deprecated in favour of jiff). The generated API types (openapi-to-rust) and
+  # openfga-client require it, so the service keeps it too; once neither does, moving to jiff (jiff-sqlx for the
+  # database) removes this entry.
+  { id = "RUSTSEC-2026-0543", reason = "chrono is required by openapi-to-rust's output and openfga-client" },
 ]
 
 [licenses]

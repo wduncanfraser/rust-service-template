@@ -10,7 +10,7 @@ build: ## Compile the workspace
 test: ## Unit tests
 	cargo test --workspace --lib --bins
 
-test-integration: ## Integration tests (Docker required: Postgres via Testcontainers)
+test-integration: ## Integration tests (Docker required: Postgres, Valkey and OpenFGA via Testcontainers)
 	cargo test --test integration
 
 test-all: test test-integration

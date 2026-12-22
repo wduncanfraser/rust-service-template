@@ -34,8 +34,9 @@ Or `docker compose up` for the full stack. App on `http://localhost:8080`, API u
 ## Relationship to the other templates
 
 This template serves the same API on the same DB schema as ktor-koin-template and go-service-template.
-`docs/kotlin-parity.md` lists what is shared and the deliberate differences. Keep shared files byte-identical. If you change behavior covered there, update that file. Comparisons with the
-other templates belong only in that file: the README and code comments describe this template on its own.
+`docs/kotlin-parity.md` lists what is shared and the deliberate differences. Keep shared files byte-identical. If you
+change behavior covered there, update that file. Comparisons with the other templates belong only in that file: the
+README and code comments describe this template on its own.
 
 ## Architecture
 
@@ -116,7 +117,8 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
 ### HTTP edge
 
 - Middleware, outermost first: request id → `CatchPanicLayer` (500 problem) → access log → CORS → routes. Under
-  `/api/v1`: `require_session` (302 to `/login`) → `contract::rewrite_rejections` → generated router → the feature modules' handlers.
+  `/api/v1`: `require_session` (302 to `/login`) → `contract::rewrite_rejections` → generated router → the feature
+  modules' handlers.
 - The generated traits follow the spec's tags, and Rust can't split one trait's `impl` across modules.
   `todo_list::api::TodoListsHandler` implements `TodoListsApi`, which includes the operations on a list's todos (tag
   `todo-lists`); those are one-line calls into `todo::api` (`create_in_list`, ...), which holds the todo logic.
@@ -181,8 +183,8 @@ by compose (with dev overrides), CI and the integration tests. Its `FROM` is the
 the allowlist (permissive only) and come from crates.io; OpenSSL is banned (TLS is rustls, and the runtime image has no
 libssl). CI requires licences, bans and sources; advisories run in `deny-advisories`, which isn't required. To accept
 an advisory, add its id to `[advisories] ignore` with a reason, in a PR of its own. chrono is ignored that way: it's
-unmaintained, and the service, its database mapping and the generated API types still use it until they move to jiff
-(jiff-sqlx for the database). Use jiff for new date-time handling that doesn't touch those types.
+unmaintained, but the generated API types and openfga-client require it, so the service keeps it until neither does;
+then it moves to jiff (jiff-sqlx for the database). Use jiff for new date-time handling that doesn't touch those types.
 
 ### Container build
 
@@ -193,9 +195,10 @@ an allowlist (`.dockerignore`): a new file the build needs must be added there. 
 
 ### Image pins
 
-Image tags live in `compose.yaml` and the Dockerfiles (Dependabot-tracked) and are copied into workflow `services:`
-and the integration tests (`tests/integration/support.rs`). `scripts/check-image-pins.sh` fails CI if a copy differs; `--fix`
-rewrites the copies. Change an image tag in `compose.yaml`/the Dockerfile first, then run the script with `--fix`.
+Image tags live in `compose.yaml` and the Dockerfiles (Dependabot-tracked) and are copied into workflow `services:` and
+the integration tests (`tests/integration/support.rs`). `scripts/check-image-pins.sh` fails CI if a copy differs;
+`--fix` rewrites the copies. Change an image tag in `compose.yaml`/the Dockerfile first, then run the script with
+`--fix`.
 
 ## Style
 
