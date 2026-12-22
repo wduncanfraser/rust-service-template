@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use reqwest::StatusCode;
 use serde::Deserialize;
 use tracing::Instrument as _;
 
@@ -32,16 +33,50 @@ impl Default for DiscordEndpoints {
 #[error("OAuth {step} failed")]
 pub struct OAuthError {
     step: &'static str,
+    unavailable: bool,
     #[source]
     source: Box<dyn std::error::Error + Send + Sync>,
 }
 
 impl OAuthError {
-    fn new(step: &'static str, source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+    /// The provider rejected the request.
+    fn rejected(step: &'static str, source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         Self {
             step,
+            unavailable: false,
             source: source.into(),
         }
+    }
+
+    /// A failed call to the token endpoint: a 4xx answer is a rejection; no answer, a 5xx or an unreadable body
+    /// means the provider is unavailable.
+    fn token(step: &'static str, error: reqwest::Error) -> Self {
+        let rejected = error.status().is_some_and(|status| status.is_client_error());
+        Self {
+            step,
+            unavailable: !rejected,
+            source: error.into(),
+        }
+    }
+
+    /// A failed identity lookup: only 401 and 403 reject the token; anything else means the provider is
+    /// unavailable.
+    fn identity(error: reqwest::Error) -> Self {
+        let rejected = error
+            .status()
+            .is_some_and(|status| status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN);
+        Self {
+            step: "identity lookup",
+            unavailable: !rejected,
+            source: error.into(),
+        }
+    }
+
+    /// Whether the provider couldn't be reached, or answered with a server error or an unreadable response,
+    /// rather than rejecting the request.
+    #[must_use]
+    pub const fn is_unavailable(&self) -> bool {
+        self.unavailable
     }
 }
 
@@ -108,7 +143,8 @@ impl DiscordProvider {
     ///
     /// # Errors
     ///
-    /// Fails if Discord rejects the code or the identity lookup fails.
+    /// Fails if Discord rejects the code or the identity lookup fails; [`OAuthError::is_unavailable`] tells an
+    /// outage from a rejection.
     pub async fn exchange(&self, code: &str) -> Result<UserSession, OAuthError> {
         let token = self
             .token(&[
@@ -117,7 +153,7 @@ impl DiscordProvider {
                 ("redirect_uri", &self.callback_url),
             ])
             .await
-            .map_err(|e| OAuthError::new("code exchange", e))?;
+            .map_err(|e| OAuthError::token("code exchange", e))?;
         let identity: Identity = self
             .send(
                 self.client
@@ -125,9 +161,13 @@ impl DiscordProvider {
                     .bearer_auth(&token.access_token),
             )
             .await
-            .map_err(|e| OAuthError::new("identity lookup", e))?;
+            .map_err(OAuthError::identity)?;
         if identity.user.id.is_empty() {
-            return Err(OAuthError::new("identity lookup", "the identity has no user id"));
+            return Err(OAuthError {
+                step: "identity lookup",
+                unavailable: true,
+                source: "the identity has no user id".into(),
+            });
         }
         Ok(UserSession {
             user_id: identity.user.id,
@@ -146,11 +186,11 @@ impl DiscordProvider {
         let refresh_token = session
             .refresh_token
             .as_deref()
-            .ok_or_else(|| OAuthError::new("token refresh", "the session has no refresh token"))?;
+            .ok_or_else(|| OAuthError::rejected("token refresh", "the session has no refresh token"))?;
         let token = self
             .token(&[("grant_type", "refresh_token"), ("refresh_token", refresh_token)])
             .await
-            .map_err(|e| OAuthError::new("token refresh", e))?;
+            .map_err(|e| OAuthError::token("token refresh", e))?;
         Ok(UserSession {
             user_id: session.user_id.clone(),
             access_token: token.access_token,

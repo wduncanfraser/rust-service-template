@@ -225,13 +225,14 @@ browser holds only its id, signed.
   (`HttpOnly`, `SameSite=Lax` so it survives the redirect back from Discord), and redirects to Discord.
 - **`GET /callback`** clears that cookie and checks the returned `state` against it before anything else, which stops
   login CSRF. It then exchanges the code, looks the user up, stores the session, sets the session cookie and redirects
-  to `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL`. Any failure is a 401 Problem Details.
+  to `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL`. A mismatched `state`, denied consent (`error`, no `code`) or a code
+  Discord rejects is a 401 Problem Details; a Discord outage or server error is a 502.
 - **`GET /logout`** deletes the session and the cookie, and redirects to `/login`.
 - **`GET /sessions`** lists the signed-in user's live sessions as `{userId, expiration}`. Tokens never leave the server.
 
 Sessions expire with the user's token. The cookie holds the session id, signed with `AUTHENTICATION_SESSIONSIGNINGKEY`.
 
-`/api/v1` and `/sessions` require a session: `authn::require_session` redirects to `/login` without a valid one, and
+`/api/v1` and `/sessions` require a session: `authn::require_session` answers 401 without a valid one, and
 within a day of expiry refreshes the tokens and re-issues the cookie. Handlers read the user with
 `authn::current_user()`.
 
@@ -338,16 +339,20 @@ Every error is RFC 9457 Problem Details (`application/problem+json`): `type`, `t
 | Status | `type` (under `https://example.com/errors/`) | When |
 |---|---|---|
 | 400 | `bad-request` | The request breaks the spec: malformed JSON, an unparsable parameter, a missing field, a wrong type, an empty `name`, a `pageSize` outside 1–100. `errors` names the fields, never the submitted values. |
-| 401 | `unauthorized` | Sign-in failed (`/callback`) |
+| 401 | `unauthorized` | No valid session (`Authentication required`), or sign-in failed (`/callback`) |
 | 403 | `forbidden` | The user can read the resource but lacks the permission: `Forbidden: missing 'can_write' on listId=<id>` |
 | 404 | `not-found` | The resource doesn't exist, the user can't read it, or the id isn't a UUID: `Todo list not found: listId=<id>` |
+| 405 | `bad-request` | The path doesn't define the method; the `Allow` header lists the ones it does |
 | 422 | `unprocessable-entity` | The service's own rules: a name over 255 characters, an empty description |
 | 500 | `server-error` | Anything unexpected, panics included. The cause is logged, never returned. |
+| 502 | `bad-gateway` | Discord couldn't be reached or failed during sign-in (`/callback`) |
 
 Requests are checked against the spec by the generated router before any handler runs; a middleware
 (`http::contract`) rewrites its rejections into the shape above. Lock timeouts are 500s too.
 
-A request without a valid session gets `302 Found` to `/login`, not a 401: the API serves a browser frontend.
+A request to `/api/v1` or `/sessions` without a valid session gets a 401, checked before the route, so an unknown path
+or wrong method is a 401 too. A frontend sends the user to `/login` itself; a redirect would take its `fetch` into
+Discord's login page.
 
 Every response carries `X-Request-Id`: the client's, if it sent a well-formed one (1–64 of `A-Z a-z 0-9 . _ -`),
 otherwise a generated one. Every log line written during the request carries it (on the server span), including the
