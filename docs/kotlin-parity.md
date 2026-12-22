@@ -20,11 +20,12 @@ Keep these identical in every repo. A change to one belongs in the others in the
 | Authorization model and provisioner | `fga/` | `fga/` |
 | k6 load test and generated client | `e2e/` (README differs only in the spec path) | `e2e/` |
 | Contract lint, YAML lint, Codecov config | `redocly.yaml`, `.yamlfmt.yaml`, `codecov.yml` | same files |
+| Compose credentials template | `.env.example` | `.env.example` |
 | Merge queue | `.mergify.yml` | `.mergify.yml` |
 | Dependabot fixups | `.github/workflows/dependabot-fixups.yml` (image pins only) | same file, plus the lockfile |
 
 The files were copied from go-service-template and match Go byte for byte, except `.yamllint.yml` (it ignores
-`target/` and `.tools/` instead of `bin/`) and a Go-specific comment in `.mergify.yml`. Environment variables use the same names and defaults (`SERVER_PORT`,
+`target/` and `.tools/` instead of `bin/`) and the batching comment in `.mergify.yml`, which gives the `Cargo.lock` reason. Environment variables use the same names and defaults (`SERVER_PORT`,
 `SERVER_SHUTDOWN_TIMEOUT` and `LOG_LEVEL` as in Go). Compose has the same services and images. It publishes OpenFGA's gRPC port (8081) instead of its HTTP port, since
 the Rust client uses gRPC; `OPENFGA_APIURL` therefore points at the gRPC endpoint.
 
