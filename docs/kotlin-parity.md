@@ -48,22 +48,21 @@ marks a deliberate difference.
 |---|---|---|---|
 | Schema violations (missing field, wrong type, empty `name`, `pageSize` out of range) | 400, as in Go: the generated router's 422 is rewritten | 400 for missing fields and paging, 422 for an empty `name` | Undecided |
 | Body of a schema-violation 400 | `detail` "The request doesn't match the API contract", and `errors` (field → the generator's messages) | `detail` is the parser's message (a missing field names the generated class); paging has its own messages; no `errors`. Go: the validator's message, including the schema | Planned: the service's own messages and field names |
-| Wrong method on an API path | 405 Problem with an `Allow` header | 405, empty body (Go: 404 Problem) | Planned: Rust's |
-| Wrong method or unknown API path without a session | 302 to `/login`, as in Go | 405 or 404, without checking the session | Planned: 401 Problem for every unauthenticated API call |
-| Unknown path under `/api/v1` with a session | 404 Problem, as in Go | 404, empty body | No |
 | Request body over 2 MiB | 413 Problem | accepted (Go too) | Planned: an explicit, configurable limit in every template |
 | `name` length limit | counted in characters, as in Go | counted in UTF-16 units (an emoji counts 2) | Planned: characters |
 | Path UUID without hyphens, in braces or as `urn:uuid:` | accepted, as in Go | 404 | Planned: canonical form only |
 | Incoming `X-Request-Id` kept | up to 64 of `[A-Za-z0-9._-]`, as in Go | any length of `[a-z0-9+/=-]` | Planned: one rule in all templates |
 | Request from a disallowed CORS origin | served without CORS headers, as in Go | 403 | Planned: served without CORS headers |
-| `/callback` without `code` | 401 Problem, as in Go | redirects to Discord again | Planned: 401 Problem |
 | OAuth client id or secret unset | starts, as Go does | fails at startup | Planned: fails at startup |
 | Postgres unreachable at startup | starts; connections open on first use | fails at startup (Go too) | Planned: start, and report not ready until Postgres answers |
 
 Everything else at the HTTP edge matches Kotlin and Go: problem types, titles and details (not-found, forbidden,
 validation and server-error messages), `instance` as `urn:request:<X-Request-Id>`, malformed path ids as 404, paging
-defaults and bounds, the 302 to `/login` without a session, the OAuth `state` cookie and its 401 on mismatch,
-`/sessions` without tokens, the Valkey key layout, and refresh within a day of expiry. A request body that isn't JSON
+defaults and bounds, a 401 Problem for any `/api/v1` or `/sessions` request without a session (checked before
+routing), a 405 Problem with an `Allow` header for a wrong method and a 404 Problem for an unknown path, the OAuth
+`state` cookie (cleared on every callback), a 401 for a callback without `code`, a mismatched state or a rejected
+code, a 502 when Discord is unavailable, `/sessions` without tokens, the Valkey key layout, and refresh within a day
+of expiry. `Allow` lists methods as each framework formats them (`GET,HEAD,POST` here, `GET, POST` in Kotlin and Go). A request body that isn't JSON
 is a 415 Problem, as in Kotlin (Go: 400). Lock timeouts are 500s in all three.
 
 The signed cookie is `<id>/<hex HMAC-SHA256>` in all three. Rust and Kotlin percent-encode the `/` as `%2F` and accept

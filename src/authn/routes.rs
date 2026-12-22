@@ -17,6 +17,7 @@ use super::discord::DiscordProvider;
 use super::session::{Signer, UserSession, random_token};
 use super::store::SessionStore;
 use crate::config;
+use crate::core::error::ErrorChain;
 use crate::http::problem::Problem;
 
 const STATE_COOKIE: &str = "oauth_state";
@@ -131,8 +132,9 @@ impl Authenticator {
 }
 
 /// Lets a request through only with a valid session, making its user available to handlers
-/// ([`current_user`]); anything else is redirected to `/login`. A session close to expiry is refreshed first,
-/// and if that fails the user has to sign in again.
+/// ([`current_user`]); anything else gets a 401 Problem Details, which a frontend can act on (a redirect would send
+/// its `fetch` into the provider's login page). A session close to expiry is refreshed first, and if that fails
+/// the user has to sign in again.
 pub async fn require_session(
     State(authenticator): State<Authenticator>,
     jar: CookieJar,
@@ -140,7 +142,7 @@ pub async fn require_session(
     next: Next,
 ) -> Response {
     let Some((id, session, refreshed)) = authenticator.valid_session(&jar).await else {
-        return redirect(LOGIN_PATH);
+        return Problem::authentication_required().into_response();
     };
     let response = CURRENT_USER.scope(session.user_id.clone(), next.run(request)).await;
     if refreshed {
@@ -186,7 +188,11 @@ async fn callback(
     };
     let session = match authenticator.inner.provider.exchange(&code).await {
         Ok(session) => session,
-        Err(error) => return (jar, oauth_failed(&error)).into_response(),
+        Err(error) if error.is_unavailable() => {
+            tracing::error!(error = %ErrorChain(&error), "OAuth provider unavailable");
+            return (jar, Problem::provider_unavailable()).into_response();
+        }
+        Err(error) => return (jar, oauth_failed(ErrorChain(&error))).into_response(),
     };
     let id = random_token();
     if let Err(error) = authenticator.inner.store.write(&id, &session).await {
@@ -219,7 +225,7 @@ struct SessionSummary {
 
 async fn sessions(State(authenticator): State<Authenticator>) -> Response {
     let Some(user_id) = current_user() else {
-        return Problem::unauthorized().into_response();
+        return Problem::authentication_required().into_response();
     };
     match authenticator.inner.store.list_by_user(&user_id).await {
         Ok(sessions) => Json(

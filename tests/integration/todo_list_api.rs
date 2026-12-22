@@ -15,7 +15,7 @@ pub fn tests() -> Vec<Test> {
         creates_a_list,
         schema_violations_are_400,
         service_validation_is_422,
-        no_or_forged_session_redirects_to_login,
+        no_or_forged_session_is_401,
         lists_are_paged,
         paging_bounds_are_400,
         unknown_and_malformed_ids_are_404,
@@ -81,15 +81,13 @@ async fn service_validation_is_422(cx: TestContext) {
     assert!(blank.body["errors"]["description"].is_array(), "{blank:?}");
 }
 
-async fn no_or_forged_session_redirects_to_login(cx: TestContext) {
+async fn no_or_forged_session_is_401(cx: TestContext) {
     for client in [
         cx.anonymous(),
         cx.anonymous()
             .with_cookie(format!("{}=abc/00", crate::http_support::COOKIE_NAME)),
     ] {
-        let response = client.get(LISTS).await;
-        assert_eq!(response.status, 302, "{response:?}");
-        assert_eq!(response.header("location"), "/login");
+        client.get(LISTS).await.assert_problem(401, "unauthorized");
     }
 }
 
@@ -230,8 +228,8 @@ async fn request_ids_are_echoed(cx: TestContext) {
 async fn wrong_methods_are_problem_405(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let response = client.send(Method::PATCH, LISTS, None).await;
-    assert_eq!(response.status, 405, "{response:?}");
-    assert_eq!(response.header("content-type"), "application/problem+json");
+    response.assert_problem(405, "bad-request");
+    assert_eq!(response.header("allow"), "GET,HEAD,POST");
 }
 
 async fn cors_allows_the_configured_hosts(cx: TestContext) {

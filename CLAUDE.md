@@ -117,7 +117,7 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
 ### HTTP edge
 
 - Middleware, outermost first: request id → `CatchPanicLayer` (500 problem) → access log → CORS → routes. Under
-  `/api/v1`: `require_session` (302 to `/login`) → `contract::rewrite_rejections` → generated router → the feature
+  `/api/v1`: `require_session` (401 Problem) → `contract::rewrite_rejections` → generated router → the feature
   modules' handlers.
 - The generated traits follow the spec's tags, and Rust can't split one trait's `impl` across modules.
   `todo_list::api::TodoListsHandler` implements `TodoListsApi`, which includes the operations on a list's todos (tag

@@ -3,7 +3,11 @@
 use chrono::TimeDelta;
 use serde_json::Value;
 
-use crate::http_support::{COOKIE_NAME, DISCORD_USER, GOOD_CODE, GOOD_REFRESH_TOKEN, session_cookie};
+use axum::http::Method;
+
+use crate::http_support::{
+    COOKIE_NAME, DISCORD_USER, GOOD_CODE, GOOD_REFRESH_TOKEN, IDENTITY_OUTAGE_CODE, TOKEN_OUTAGE_CODE, session_cookie,
+};
 use crate::support::{Test, TestContext, tests, user};
 
 pub fn tests() -> Vec<Test> {
@@ -11,7 +15,10 @@ pub fn tests() -> Vec<Test> {
         login_binds_a_state_to_the_browser,
         callback_rejects_a_missing_or_mismatched_state,
         callback_rejects_a_code_the_provider_refuses,
+        callback_rejects_a_denied_consent,
+        callback_is_502_when_the_provider_fails,
         callback_signs_in,
+        unauthenticated_api_calls_get_401,
         sessions_lists_the_users_sessions_without_tokens,
         logout_ends_the_session,
         sessions_near_expiry_are_refreshed,
@@ -71,6 +78,47 @@ async fn callback_rejects_a_code_the_provider_refuses(cx: TestContext) {
         .await;
     response.assert_problem(401, "unauthorized");
     assert!(response.set_cookie(COOKIE_NAME).is_none());
+}
+
+async fn callback_rejects_a_denied_consent(cx: TestContext) {
+    let response = cx
+        .anonymous()
+        .with_cookie("oauth_state=s")
+        .get("/callback?state=s&error=access_denied")
+        .await;
+    response.assert_problem(401, "unauthorized");
+    let cleared = response.set_cookie("oauth_state").expect("the state cookie is cleared");
+    assert!(cleared.contains("Max-Age=0"), "{cleared}");
+}
+
+async fn callback_is_502_when_the_provider_fails(cx: TestContext) {
+    for code in [TOKEN_OUTAGE_CODE, IDENTITY_OUTAGE_CODE] {
+        let response = cx
+            .anonymous()
+            .with_cookie("oauth_state=s")
+            .get(&format!("/callback?state=s&code={code}"))
+            .await;
+        response.assert_problem(502, "bad-gateway");
+        assert_eq!(
+            response.body["detail"], "Sign-in provider unavailable, please try again later",
+            "{code}"
+        );
+        assert!(response.set_cookie(COOKIE_NAME).is_none(), "{code}");
+    }
+}
+
+async fn unauthenticated_api_calls_get_401(cx: TestContext) {
+    let client = cx.anonymous();
+    for (method, path) in [
+        (Method::GET, "/api/v1/todo-lists"),
+        (Method::PATCH, "/api/v1/todo-lists"),
+        (Method::GET, "/api/v1/no-such-path"),
+        (Method::GET, "/sessions"),
+    ] {
+        let response = client.send(method.clone(), path, None).await;
+        response.assert_problem(401, "unauthorized");
+        assert_eq!(response.body["detail"], "Authentication required", "{method} {path}");
+    }
 }
 
 async fn callback_signs_in(cx: TestContext) {
@@ -133,11 +181,7 @@ async fn logout_ends_the_session(cx: TestContext) {
     assert!(response.set_cookie(COOKIE_NAME).expect("cleared").contains("Max-Age=0"));
 
     let after = client.get("/api/v1/todo-lists").await;
-    assert_eq!(
-        (after.status.as_u16(), after.header("location")),
-        (302, "/login"),
-        "the stored session is gone"
-    );
+    assert_eq!(after.status, 401, "the stored session is gone: {after:?}");
 }
 
 async fn sessions_near_expiry_are_refreshed(cx: TestContext) {
@@ -159,10 +203,6 @@ async fn failed_refresh_requires_signing_in_again(cx: TestContext) {
     for refresh_token in [Some("revoked"), None] {
         let cookie = session_cookie(&cx.sessions(), &user(), TimeDelta::hours(2), refresh_token).await;
         let response = cx.anonymous().with_cookie(cookie).get("/api/v1/todo-lists").await;
-        assert_eq!(
-            (response.status.as_u16(), response.header("location")),
-            (302, "/login"),
-            "{refresh_token:?}"
-        );
+        assert_eq!(response.status, 401, "{refresh_token:?}: {response:?}");
     }
 }
