@@ -8,6 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 make build             # cargo build --workspace --all-targets
 make test              # unit tests
 make test-integration  # integration tests (Docker; Testcontainers)
+make cover             # unit + integration tests with coverage (what CI runs; target/codecov.json)
 make lint              # rustfmt --check + clippy -D warnings (what CI runs)
 make lint-fix          # format + apply clippy fixes
 make deny              # cargo-deny: advisories, licences, bans, sources (DENY_CHECKS=... for a subset)
@@ -32,9 +33,8 @@ Or `docker compose up` for the full stack. App on `http://localhost:8080`, API u
 
 ## Relationship to the other templates
 
-This template serves the same API on the same DB schema as ktor-koin-template and go-service-template, and the port is
-in progress. `docs/kotlin-parity.md` lists what is shared, the deliberate behavioral differences, and what isn't ported
-yet. Keep shared files byte-identical. If you change behavior covered there, update that file. Comparisons with the
+This template serves the same API on the same DB schema as ktor-koin-template and go-service-template.
+`docs/kotlin-parity.md` lists what is shared and the deliberate differences. Keep shared files byte-identical. If you change behavior covered there, update that file. Comparisons with the
 other templates belong only in that file: the README and code comments describe this template on its own.
 
 ## Architecture

@@ -5,8 +5,6 @@ This template is a Rust port of [ktor-koin-template](https://github.com/wduncanf
 database schema**, so a frontend, load test or database built against one works with the others. This file is for
 people maintaining the templates. If you forked this one to build a service, delete it.
 
-The port is in progress: see "Not yet ported".
-
 ## Shared
 
 Keep these identical in every repo. A change to one belongs in the others in the same release.
@@ -110,7 +108,3 @@ These are deliberate. They don't change the API, but they change what an operato
 | OTLP protocols | `http/protobuf` (default) and plaintext `grpc` | autoexport: both | autoconfigure: both |
 
 `OTEL_TRACES_EXPORTER` defaults to `none` in all three.
-
-## Not yet ported
-
-- Coverage upload to Codecov.
