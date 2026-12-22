@@ -1,7 +1,7 @@
-# Developer tasks. The Rust toolchain is pinned in rust-toolchain.toml; code-generation tools and cargo-deny
-# are pinned in tools/Cargo.toml and installed into .tools/ on first use.
+# Developer tasks. The Rust toolchain is pinned in rust-toolchain.toml; code-generation tools, cargo-deny and
+# cargo-llvm-cov are pinned in tools/Cargo.toml and installed into .tools/ on first use.
 
-.PHONY: build test test-integration test-all lint lint-fix deny generate generate-api generate-db \
+.PHONY: build test test-integration test-all cover lint lint-fix deny generate generate-api generate-db \
 	contracts-lint contracts-build run
 
 build: ## Compile the workspace
@@ -14,6 +14,16 @@ test-integration: ## Integration tests (Docker required: Postgres via Testcontai
 	cargo test --test integration
 
 test-all: test test-integration
+
+# Coverage leaves out the generated API code (and, by default, the tests themselves).
+COVER_IGNORE = --ignore-filename-regex 'api/src/generated'
+
+cover: ## Unit + integration tests with coverage: a summary, and target/codecov.json (Docker required)
+	rustup component add llvm-tools
+	"$$(scripts/install-tool.sh cargo-llvm-cov cargo-llvm-cov --locked)" llvm-cov --workspace --no-report
+	"$$(scripts/install-tool.sh cargo-llvm-cov cargo-llvm-cov --locked)" llvm-cov report $(COVER_IGNORE) \
+		--codecov --output-path target/codecov.json
+	"$$(scripts/install-tool.sh cargo-llvm-cov cargo-llvm-cov --locked)" llvm-cov report $(COVER_IGNORE) --summary-only
 
 lint: ## Formatting and static analysis
 	cargo fmt --all --check

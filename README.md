@@ -3,10 +3,6 @@
 A Rust web service template with an API-first (OpenAPI) design. The example domain is a small Todo API (todo lists,
 and todos within them).
 
-> **Status: in progress.** The API is implemented end to end (handlers, services, repositories, authorization,
-> sessions and Discord sign-in, with integration tests), with health checks, metrics and tracing, a cached container
-> build and dependency checks. Coverage reporting comes next.
-
 This template has Kotlin and Go siblings that serve the same API on the same schema. See
 [docs/kotlin-parity.md](docs/kotlin-parity.md) if you maintain them; delete that file if you don't.
 
@@ -113,6 +109,7 @@ the name works locally; set the id anywhere else.
 make build             # compile the workspace
 make test              # unit tests
 make test-integration  # integration tests (Docker: Postgres, OpenFGA and Valkey via Testcontainers)
+make cover             # both, with coverage: a summary, and target/codecov.json (cargo-llvm-cov)
 make lint              # rustfmt check + clippy with warnings as errors (make lint-fix to apply fixes)
 make deny              # dependency checks: advisories, licences, banned crates, sources (deny.toml)
 make generate-api      # regenerate api/src/generated from api/openapi/todo.yaml
@@ -344,7 +341,8 @@ layers in the GitHub Actions cache (one scope per image).
 
 - yamllint, actionlint and the Redocly contract lint;
 - rustfmt and clippy (warnings are errors);
-- unit and integration tests;
+- unit and integration tests in one run with coverage ([cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov);
+  the generated API code is left out), uploaded to Codecov (`codecov.yml`; needs a `CODECOV_TOKEN` secret);
 - API codegen drift: re-bundle the contracts, regenerate, then `git diff`;
 - DB drift: run the migrations image against Postgres (re-dumping `db/schema.sql`), check `.sqlx/` against the
   migrated schema with `cargo sqlx prepare --check`, then `git diff`;
