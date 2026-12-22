@@ -3,8 +3,9 @@
 A Rust web service template with an API-first (OpenAPI) design. The example domain is a small Todo API (todo lists,
 and todos within them).
 
-> **Status: in progress.** The API is implemented end to end: handlers, services, repositories, authorization,
-> sessions and Discord sign-in, with integration tests. Observability (health checks, metrics, tracing) comes next.
+> **Status: in progress.** The API is implemented end to end (handlers, services, repositories, authorization,
+> sessions and Discord sign-in, with integration tests), with health checks, metrics and tracing. Build caching,
+> dependency auditing and coverage reporting come next.
 
 This template has Kotlin and Go siblings that serve the same API on the same schema. See
 [docs/kotlin-parity.md](docs/kotlin-parity.md) if you maintain them; delete that file if you don't.
@@ -23,7 +24,10 @@ This template has Kotlin and Go siblings that serve the same API on the same sch
 - **HTTP middleware:** [tower-http](https://github.com/tower-rs/tower-http) (CORS, panic recovery) and small axum
   middleware of our own (request ids, access log, Problem Details).
 - **Migrations:** [dbmate](https://github.com/amacneil/dbmate), shipped as a migrations image (`db/Dockerfile`).
-- **Logging:** `tracing` with JSON output.
+- **Observability:** `tracing` for JSON logs and spans, exported as OpenTelemetry spans through
+  [tracing-opentelemetry](https://github.com/tokio-rs/tracing-opentelemetry) (OTLP, off by default);
+  [OpenTelemetry](https://github.com/open-telemetry/opentelemetry-rust) metrics, scraped on `/metrics` or pushed over
+  OTLP, with process and Tokio runtime metrics; `/health`.
 - **Tests:** unit tests next to the code; integration tests against real containers with
   [testcontainers](https://github.com/testcontainers/testcontainers-rs).
 - **Toolchain:** Rust 1.100.1, pinned in `rust-toolchain.toml`.
@@ -37,6 +41,7 @@ src/                  the service
   app.rs              the router, its middleware, and startup wiring
   http/               Problem Details, request ids, access log, rejection rewrite, paging parameters, Swagger UI
   authn/              sessions, signed cookies, Discord OAuth, /login /callback /logout /sessions
+  telemetry/          logs, traces and metrics setup, the server span and HTTP metrics, /health and /metrics
   core/               shared building blocks: connection pool, paging, repository and service errors,
                       validation, authorization
   todo_list/, todo/   feature modules: domain types, repositories, services and API handlers
@@ -72,6 +77,10 @@ Environment variables; unset ones take the defaults.
 | `AUTHENTICATION_OAUTH_CALLBACKURL` | `http://localhost:8080/callback` | Where Discord sends the browser back; `https` makes cookies `Secure` |
 | `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL` | `http://localhost:5173` | Where the browser goes after signing in |
 | `LOG_LEVEL` | `INFO` | Minimum log level, or a `tracing` filter such as `info,tower_http=debug` |
+| `OTEL_TRACES_EXPORTER` | `none` | `otlp` to export spans; see [Observability](#observability) |
+| `OTEL_METRICS_EXPORTER` | `prometheus` | Comma-separated: `prometheus` (serve `/metrics`), `otlp` (push), `none` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` / `_PROTOCOL` | `http://localhost:4318` / `http/protobuf` | The OTLP collector, and `http/protobuf` or `grpc` (port 4317) |
+| `OTEL_SERVICE_NAME` | `rust-service-template` | The service name on exported spans and metrics |
 
 ## Running Locally
 
@@ -250,6 +259,49 @@ re-issues the cookie; if that fails, the user signs in again. Handlers read the 
 which the middleware sets for the request (a `tokio::task_local!`), because the generated trait methods receive only
 the parsed parameters.
 
+## Observability
+
+- **Logs** are JSON on stdout. Every line written during a request lists its spans under `spans`, starting with the
+  request's server span, which carries `request_id` and `trace_id`; each request ends with an access-log line.
+- **Traces.** Each request gets a server span named by route (`GET /api/v1/todo-lists/{list-id}`), continuing the
+  caller's trace if the request has a `traceparent` header. Under it are client spans for Postgres (one per repository
+  function, e.g. `SELECT todo_list`), Valkey (`GET`, `SET`, ...), OpenFGA (`openfga.check`, `openfga.listObjects`,
+  ...) and the OAuth provider. Instrumentation only creates `tracing` spans (`#[tracing::instrument]` on repository
+  and session-store functions); `telemetry::init` turns them into OpenTelemetry spans. Only this crate's spans are
+  exported, not the debug spans of libraries such as hyper.
+- **Metrics** are OpenTelemetry instruments, named by the semantic conventions. By default they're served in
+  Prometheus format at `/metrics`, where the names gain units and dots become underscores:
+  - `http_server_request_duration_seconds` (labels `http_request_method`, `http_response_status_code`, and
+    `http_route` when a route matched, so unknown paths can't grow the label set);
+  - `db_client_operation_duration_seconds` (labels `db_system_name`, `db_operation_name`, `db_collection_name`),
+    derived from the Postgres and Valkey spans by `telemetry::SpanMetricsLayer`;
+  - `db_client_connection_count` (by `db_client_connection_state`, `idle` or `used`) and `db_client_connection_max`
+    for the Postgres pool;
+  - `process_*` (CPU time, memory, threads, open file descriptors, disk I/O; Linux only), from
+    [opentelemetry-instrumentation-process](https://github.com/sandhose/opentelemetry-instrumentation-process), and
+    `tokio_*` (workers, alive tasks, queue depths, busy time), from `opentelemetry-instrumentation-tokio`;
+  - `target_info`, carrying the resource (`service_name`, SDK version).
+
+  `OTEL_METRICS_EXPORTER=otlp` pushes them to the OTLP endpoint instead, every 60 s (`OTEL_METRIC_EXPORT_INTERVAL`,
+  in ms), and `/metrics` answers 404; `prometheus,otlp` does both.
+- **Health.** `/health` pings Postgres and Valkey (2 s timeout each): 200 with
+  `{"status":"up","details":{"postgres":{"status":"up"},"valkey":{"status":"up"}}}`, or 503 with the failing check
+  `down`. Results are reused for a second, so a burst of probes can't hammer the dependencies. Failures are logged,
+  never returned.
+
+**Span export is off by default.** The template ships no tracing backend; choosing one belongs to whatever deploys the
+service. Spans and trace ids exist either way (they're in the logs), but go nowhere until you opt in:
+
+```bash
+OTEL_TRACES_EXPORTER=otlp OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 make run
+# or gRPC:
+OTEL_TRACES_EXPORTER=otlp OTEL_EXPORTER_OTLP_PROTOCOL=grpc OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 make run
+```
+
+The other standard variables apply too: `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_TIMEOUT`,
+`OTEL_TRACES_SAMPLER` (and `_ARG`), `OTEL_RESOURCE_ATTRIBUTES`. gRPC export is plaintext: put a collector next to the
+service if the backend needs TLS. Trace context isn't sent to the OAuth provider (a third party) or to OpenFGA.
+
 ## Testing
 
 - **Unit tests** sit next to the code and need nothing external (`make test`).
@@ -265,6 +317,12 @@ To add an integration test, write an `async fn name(cx: TestContext)` in a modul
 in that module's `tests![...]`. `TestContext` has the test's `pool`, the `authorization` service, and constructors for
 the services. For HTTP tests, `cx.signed_in(user)` returns a client with a stored session (`cx.anonymous()`, one
 without); it sends requests through the whole router in process, no port needed.
+
+Tests that inspect telemetry install a `tracing` subscriber for their own thread only
+(`tracing::subscriber::set_default`): the request runs on the test's thread, so its spans are captured, and parallel
+tests are unaffected. Metrics need no such care: each test passes its own `telemetry::Metrics` to the app. `tests/integration/observability.rs` checks that a request's Postgres,
+Valkey and OpenFGA spans share its trace, that consecutive requests get separate traces, and that an incoming
+`traceparent` is continued.
 
 ## Container
 
@@ -318,5 +376,5 @@ Requests are checked against the spec by the generated router before any handler
 A request without a valid session gets `302 Found` to `/login`, not a 401: the API serves a browser frontend.
 
 Every response carries `X-Request-Id`: the client's, if it sent a well-formed one (1–64 of `A-Z a-z 0-9 . _ -`),
-otherwise a generated one. Every log line written during the request carries it (the `request` span), including
-the access log line each request ends with.
+otherwise a generated one. Every log line written during the request carries it (on the server span), including the
+access log line each request ends with.

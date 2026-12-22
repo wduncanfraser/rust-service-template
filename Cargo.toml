@@ -28,6 +28,16 @@ hmac = "0.13"
 humantime = "2"
 # OpenFGA over gRPC (tonic). No TLS features: enable `tls-rustls` to reach OpenFGA over https.
 openfga-client = "0.7"
+# OpenTelemetry: `tracing` spans exported as OpenTelemetry spans, and metrics, scraped on /metrics or pushed over
+# OTLP.
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics", "trace"] }
+opentelemetry-instrumentation-process = "0.3"
+opentelemetry-instrumentation-tokio = "0.3"
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "http-proto", "metrics", "reqwest-blocking-client", "trace"] }
+opentelemetry-prometheus = "0.33"
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "trace"] }
+prometheus = { version = "0.14", default-features = false }
+tracing-opentelemetry = { version = "0.34", default-features = false }
 sqlx = { version = "0.9", default-features = false, features = [
   "chrono",
   "derive",
@@ -55,6 +65,7 @@ uuid = { version = "1", features = ["v4"] }
 [dev-dependencies]
 http-body-util = "0.1"
 libtest-mimic = "0.8"
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing", "trace"] }
 testcontainers = { version = "0.29", features = ["watchdog"] }
 testcontainers-modules = { version = "0.16", features = ["postgres"] }
 tower = { version = "0.5", features = ["util"] }

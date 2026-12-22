@@ -54,6 +54,10 @@ Cargo workspace:
     rejections), `page` (`page_request`, `pagination`), `swagger`.
   - `authn/`: `UserSession`, `Signer` (cookie HMAC), `SessionStore` (Valkey), `DiscordProvider`, `Authenticator`
     (`/login`, `/callback`, `/logout`, `/sessions`) and `require_session`.
+  - `telemetry/`: `init` (JSON logs; tracer and meter providers from `OTEL_*`; process and Tokio metrics), `Metrics`
+    (the meter and the `/metrics` registry), `http` (`trace`: the server span and `http.server.request.duration`;
+    `record_route`), `SpanMetricsLayer` (DB spans → `db.client.operation.duration`), and `routes` (`/health`,
+    `/metrics`, the pool gauges, with `Monitoring`).
   - `core/`: `database` (pool, `begin_read_snapshot`), `page` (`PageRequest`, `Page<T>`), `repository`
     (`RepositoryError`/`RepositoryResult`, `expect_one`, `set_local_lock_timeout`), `service` (`Unexpected`),
     `validation` (`Validator`, rules such as `item_name()`), `authorization` (`AuthorizationService`,
@@ -130,6 +134,24 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
   format (`<id>/<hex HMAC-SHA256(id)>`) are shared with the sibling templates: don't change them casually.
 - Discord endpoints are `DiscordEndpoints` so tests can point them at a stand-in.
 
+### Observability
+
+- Instrument with `tracing` only: `#[tracing::instrument(name = "SELECT todo_list", skip_all, fields(otel.kind =
+  "client", db.system.name = "postgresql", db.operation.name = ..., db.collection.name = ...))]` on every new
+  repository function (and `db.system.name = "redis"` for Valkey). The `db.*` fields also feed the duration metric.
+  Create instruments from the meter in `telemetry::Metrics` (passed in, like `RequestMetrics` and the pool gauges),
+  never from `opentelemetry::global`: `init` sets the global meter provider only for the process and Tokio crates.
+- Only spans with this crate's target are exported (`telemetry::span_filter`); library spans stay out.
+- tracing-opentelemetry ignores `otel.name` once a span has started, so `telemetry::http::trace` renames the server
+  span through `span.context().span().update_name(..)`. Other fields recorded late (`span.record`) work.
+- Mark infrastructure failures on client spans with `otel.status_code = "ERROR"` (declare it `Empty`); permission
+  outcomes and not-found aren't failures (see `traced` in `openfga.rs`).
+- Name instruments by the OpenTelemetry semantic conventions (`http.server.request.duration`, unit `s`); the
+  Prometheus exporter turns that into `http_server_request_duration_seconds`. Duration histograms use
+  `metrics::duration_histogram` for the shared buckets. Never use unbounded attribute values (raw paths, ids);
+  `http.route` is set only for matched routes.
+- `Metrics` holds the meter provider: dropping its last clone shuts the provider down.
+
 ### Testing
 
 - Unit tests: `#[cfg(test)]` modules next to the code.
@@ -139,8 +161,11 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
   gives each test a `TestContext` (`pool` for a fresh database clone, connected as `todo`; `authorization`;
   `todo_lists()`/`todos()` service constructors; `app()`, `anonymous()` and `signed_in(user)` for HTTP tests through
   the whole router, in process). Tests run in parallel and share the OpenFGA store and Valkey: use `support::user()`
-  and fresh ids. `TestResponse::assert_problem(status, kind)` checks a Problem Details response. Register a test by adding the `async fn name(cx: TestContext)`
-  to its module's `tests![...]`. Image tags in `support.rs` must match `compose.yaml`
+  and fresh ids. `TestResponse::assert_problem(status, kind)` checks a Problem Details response.
+- Telemetry tests capture spans on the test's own thread (`tracing::subscriber::set_default`; see `observability.rs`),
+  and pass their own `Metrics::prometheus_only()` to `app_with_metrics`. Test futures are therefore not `Send`: the
+  runner `block_on`s each one on its test thread. Register a test by adding the `async fn name(cx: TestContext)` to its
+  module's `tests![...]`. Image tags in `support.rs` must match `compose.yaml`
   (`scripts/check-image-pins.sh`).
 
 ### Database Migrations

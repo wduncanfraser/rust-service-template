@@ -6,7 +6,7 @@ use openfga_client::client::{
     TupleKey, TupleKeyWithoutCondition, WriteOptions,
 };
 use openfga_client::tonic::transport::Channel;
-use tracing::Instrument;
+use tracing::{Instrument as _, Span};
 use uuid::Uuid;
 
 use super::{
@@ -163,8 +163,8 @@ impl AuthorizationService for OpenFgaAuthorizationService {
     /// A denied permission is followed by a `can_read` check, to tell "no access at all" (`NotFound`) from
     /// "can see it, can't do this" (`Forbidden`).
     async fn check(&self, user_id: &str, permission: Permission, resource: Resource) -> Result<(), CheckError> {
-        let span = tracing::info_span!("openfga.check", openfga.object = %object(resource), openfga.relation = permission.relation());
-        async {
+        let span = tracing::info_span!("openfga.check", otel.kind = "client", otel.status_code = tracing::field::Empty, openfga.object = %object(resource), openfga.relation = permission.relation());
+        traced(span, async {
             if self.allowed(user_id, permission, resource).await? {
                 return Ok(());
             }
@@ -173,8 +173,7 @@ impl AuthorizationService for OpenFgaAuthorizationService {
                 return Err(CheckError::Forbidden(Forbidden { resource, permission }));
             }
             Err(CheckError::NotFound)
-        }
-        .instrument(span)
+        })
         .await
     }
 
@@ -189,8 +188,8 @@ impl AuthorizationService for OpenFgaAuthorizationService {
         resource_type: ResourceType,
     ) -> Result<Vec<Uuid>, AuthorizationFailure> {
         let type_name = type_name(resource_type);
-        let span = tracing::info_span!("openfga.listObjects", openfga.type = type_name, openfga.relation = permission.relation());
-        async {
+        let span = tracing::info_span!("openfga.listObjects", otel.kind = "client", otel.status_code = tracing::field::Empty, openfga.type = type_name, openfga.relation = permission.relation());
+        traced(span, async {
             let objects = self
                 .client
                 .list_objects(type_name, permission.relation(), user(user_id), None, None)
@@ -210,27 +209,30 @@ impl AuthorizationService for OpenFgaAuthorizationService {
                         })
                 })
                 .collect()
-        }
-        .instrument(span)
+        })
         .await
     }
 
     async fn write_tuples(&self, tuples: &[Tuple]) -> Result<(), AuthorizationFailure> {
         let keys: Vec<TupleKey> = tuples.iter().map(tuple_key).collect();
-        self.client
-            .write(keys, None)
-            .instrument(tracing::info_span!("openfga.writeTuples"))
-            .await
-            .map_err(|e| AuthorizationFailure::new("write", e))
+        traced(client_span("openfga.writeTuples"), async {
+            self.client
+                .write(keys, None)
+                .await
+                .map_err(|e| AuthorizationFailure::new("write", e))
+        })
+        .await
     }
 
     async fn delete_tuples(&self, tuples: &[Tuple]) -> Result<(), AuthorizationFailure> {
         let keys: Vec<TupleKeyWithoutCondition> = tuples.iter().map(tuple_key).map(without_condition).collect();
-        self.client
-            .write(None, keys)
-            .instrument(tracing::info_span!("openfga.deleteTuples"))
-            .await
-            .map_err(|e| AuthorizationFailure::new("delete", e))
+        traced(client_span("openfga.deleteTuples"), async {
+            self.client
+                .write(None, keys)
+                .await
+                .map_err(|e| AuthorizationFailure::new("delete", e))
+        })
+        .await
     }
 
     /// Not atomic: reads the tuples, then deletes them in chunks of [`MAX_TUPLES_PER_WRITE`]. Services run it
@@ -238,8 +240,8 @@ impl AuthorizationService for OpenFgaAuthorizationService {
     /// failure before any chunk is deleted rolls the row delete back, while a failure after some chunks leaves
     /// the resource partly cleaned up until the (idempotent) delete is retried.
     async fn delete_all_tuples_for(&self, resource: Resource) -> Result<(), AuthorizationFailure> {
-        let span = tracing::info_span!("openfga.deleteAllTuplesFor", openfga.object = %object(resource));
-        async {
+        let span = tracing::info_span!("openfga.deleteAllTuplesFor", otel.kind = "client", otel.status_code = tracing::field::Empty, openfga.object = %object(resource));
+        traced(span, async {
             // First the links pointing at the resource (its todos' parent_list). This is the large set, and
             // none of it grants access to the resource itself.
             if let Resource::TodoList(_) = resource {
@@ -262,10 +264,46 @@ impl AuthorizationService for OpenFgaAuthorizationService {
                 })
                 .await?;
             self.delete_chunked(relations).await
-        }
-        .instrument(span)
+        })
         .await
     }
+}
+
+/// A client span for an OpenFGA call with no attributes of its own.
+fn client_span(name: &'static str) -> Span {
+    tracing::info_span!(
+        "openfga",
+        otel.name = name,
+        otel.kind = "client",
+        otel.status_code = tracing::field::Empty
+    )
+}
+
+/// Whether an error is an infrastructure failure, which marks the span as failed. Permission outcomes
+/// (`NotFound`, `Forbidden`) aren't.
+trait Failure {
+    fn is_failure(&self) -> bool;
+}
+
+impl Failure for AuthorizationFailure {
+    fn is_failure(&self) -> bool {
+        true
+    }
+}
+
+impl Failure for CheckError {
+    fn is_failure(&self) -> bool {
+        matches!(self, Self::Failed(_))
+    }
+}
+
+/// Runs `future` in `span`, marking the span failed if the future returns a [`Failure`].
+async fn traced<T, E: Failure>(span: Span, future: impl Future<Output = Result<T, E>>) -> Result<T, E> {
+    let result = future.instrument(span.clone()).await;
+    if result.as_ref().is_err_and(Failure::is_failure) {
+        span.record("otel.status_code", "ERROR");
+    }
+    result
 }
 
 fn type_name(resource_type: ResourceType) -> &'static str {

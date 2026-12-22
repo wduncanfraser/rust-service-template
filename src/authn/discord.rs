@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
+use tracing::Instrument as _;
 
 use super::session::UserSession;
 use crate::config;
@@ -118,14 +119,11 @@ impl DiscordProvider {
             .await
             .map_err(|e| OAuthError::new("code exchange", e))?;
         let identity: Identity = self
-            .client
-            .get(&self.endpoints.identity)
-            .bearer_auth(&token.access_token)
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(|e| OAuthError::new("identity lookup", e))?
-            .json()
+            .send(
+                self.client
+                    .get(&self.endpoints.identity)
+                    .bearer_auth(&token.access_token),
+            )
             .await
             .map_err(|e| OAuthError::new("identity lookup", e))?;
         if identity.user.id.is_empty() {
@@ -168,13 +166,39 @@ impl DiscordProvider {
             ("client_secret", self.client_secret.expose()),
         ];
         form.extend_from_slice(grant);
-        self.client
-            .post(&self.endpoints.token)
-            .form(&form)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await
+        self.send(self.client.post(&self.endpoints.token).form(&form)).await
+    }
+
+    /// Sends `request` in a client span and decodes a successful JSON response. The span doesn't propagate the
+    /// trace to the provider: a third party has no use for it.
+    async fn send<T: serde::de::DeserializeOwned>(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<T, reqwest::Error> {
+        let request = request.build()?;
+        let span = tracing::info_span!(
+            "HTTP client request",
+            otel.name = %request.method(),
+            otel.kind = "client",
+            otel.status_code = tracing::field::Empty,
+            http.request.method = %request.method(),
+            server.address = request.url().host_str().unwrap_or_default(),
+            url.path = request.url().path(),
+            http.response.status_code = tracing::field::Empty,
+        );
+        async {
+            let result = async {
+                let response = self.client.execute(request).await?;
+                tracing::Span::current().record("http.response.status_code", response.status().as_u16());
+                response.error_for_status()?.json().await
+            }
+            .await;
+            if result.is_err() {
+                tracing::Span::current().record("otel.status_code", "ERROR");
+            }
+            result
+        }
+        .instrument(span)
+        .await
     }
 }

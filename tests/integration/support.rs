@@ -10,6 +10,7 @@ use rust_service_template::app::{self, AppState};
 use rust_service_template::authn::{Authenticator, DiscordEndpoints, DiscordProvider, SessionStore};
 use rust_service_template::config::{self, Config};
 use rust_service_template::core::authorization::{AuthorizationService, OpenFgaAuthorizationService};
+use rust_service_template::telemetry::{Metrics, Monitoring};
 use rust_service_template::todo::api::TodosHandler;
 use rust_service_template::todo::service::TodoService;
 use rust_service_template::todo_list::api::TodoListsHandler;
@@ -33,14 +34,14 @@ const VALKEY_PASSWORD: &str = "valkey";
 const TEMPLATE_DATABASE: &str = "todo_template";
 
 /// A test: receives its own context.
-pub type Test = (String, fn(TestContext) -> Pin<Box<dyn Future<Output = ()> + Send>>);
+pub type Test = (String, fn(TestContext) -> Pin<Box<dyn Future<Output = ()>>>);
 
 /// Lists test functions as [`Test`]s named `module::function`.
 macro_rules! tests {
     ($($test:ident),+ $(,)?) => {
         vec![$((
             format!("{}::{}", module_path!().rsplit("::").next().unwrap_or_default(), stringify!($test)),
-            (|cx| Box::pin($test(cx))) as fn($crate::support::TestContext) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
+            (|cx| Box::pin($test(cx))) as fn($crate::support::TestContext) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>,
         )),+]
     };
 }
@@ -64,6 +65,11 @@ impl TestContext {
 
     /// The whole application router, on this context's dependencies.
     pub fn app(&self) -> axum::Router {
+        self.app_with_metrics(Metrics::prometheus_only())
+    }
+
+    /// [`Self::app`], recording metrics with `metrics`.
+    pub fn app_with_metrics(&self, metrics: Metrics) -> axum::Router {
         let vars = [
             ("AUTHENTICATION_SESSIONCOOKIENAME", crate::http_support::COOKIE_NAME),
             ("AUTHENTICATION_SESSIONSIGNINGKEY", crate::http_support::SIGNING_KEY),
@@ -83,6 +89,7 @@ impl TestContext {
             todo_lists: TodoListsHandler::new(self.todo_lists(), self.todos()),
             todos: TodosHandler::new(self.todos()),
             authenticator: Authenticator::new(&config.authentication, self.sessions(), provider),
+            monitoring: Monitoring::new(metrics, self.pool.clone(), self.valkey.clone()),
             cors: config.cors,
         })
     }
