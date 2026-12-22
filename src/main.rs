@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use rust_service_template::app::{self, AppState};
 use rust_service_template::config::Config;
 use rust_service_template::core::error::ErrorChain;
-use tracing_subscriber::EnvFilter;
+use rust_service_template::telemetry::{self, Telemetry};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -18,23 +18,29 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    tracing_subscriber::fmt()
-        .json()
-        .with_env_filter(EnvFilter::new(&config.log_level))
-        .init();
+    let telemetry = match telemetry::init(&config.log_level) {
+        Ok(telemetry) => telemetry,
+        Err(error) => {
+            eprintln!("telemetry error: {}", ErrorChain(&error));
+            return ExitCode::FAILURE;
+        }
+    };
 
-    match run(&config).await {
+    let code = match run(&config, &telemetry).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(error = %ErrorChain(error.as_ref()), "server failed");
             ExitCode::FAILURE
         }
-    }
+    };
+    // Shutdown blocks while it flushes spans: keep it off the async workers.
+    let _ = tokio::task::spawn_blocking(move || telemetry.shutdown()).await;
+    code
 }
 
 /// Serves until a shutdown signal, then gives in-flight requests up to the shutdown timeout to finish.
-async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error>> {
-    let state = AppState::connect(config).await?;
+async fn run(config: &Config, telemetry: &Telemetry) -> Result<(), Box<dyn std::error::Error>> {
+    let state = AppState::connect(config, telemetry.metrics.clone()).await?;
     let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.server.port));
     let listener = tokio::net::TcpListener::bind(address).await?;
     tracing::info!(%address, "listening");

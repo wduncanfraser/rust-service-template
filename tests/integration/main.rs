@@ -10,6 +10,7 @@
 
 mod authn_api;
 mod http_support;
+mod observability;
 mod support;
 mod todo_api;
 mod todo_list_api;
@@ -27,6 +28,7 @@ use support::{Test, TestEnv};
 fn all_tests() -> Vec<Test> {
     [
         authn_api::tests(),
+        observability::tests(),
         todo_api::tests(),
         todo_list_api::tests(),
         todo_list_repository::tests(),

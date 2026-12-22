@@ -7,7 +7,6 @@ use axum::extract::Request;
 use axum::http::{HeaderName, HeaderValue};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use tracing::Instrument;
 
 use crate::http::problem::Problem;
 
@@ -29,8 +28,8 @@ pub fn current_request_id() -> Option<String> {
 }
 
 /// Reuses a well-formed incoming `X-Request-Id` or generates one, makes it available to the rest of the request
-/// ([`current_request_id`]), and echoes it in the response. Every log line written during the request carries it,
-/// in the `request` span.
+/// ([`current_request_id`]), and echoes it in the response. It's recorded on the request's server span
+/// ([`crate::telemetry::http::trace`]), so every log line written during the request carries it.
 pub async fn request_id(request: Request, next: Next) -> Response {
     let id = request
         .headers()
@@ -38,8 +37,8 @@ pub async fn request_id(request: Request, next: Next) -> Response {
         .and_then(|value| value.to_str().ok())
         .filter(|id| is_valid_request_id(id))
         .map_or_else(new_request_id, str::to_owned);
-    let span = tracing::info_span!("request", request_id = %id);
-    let mut response = REQUEST_ID.scope(id.clone(), next.run(request)).instrument(span).await;
+    tracing::Span::current().record("request_id", id.as_str());
+    let mut response = REQUEST_ID.scope(id.clone(), next.run(request)).await;
     if let Ok(value) = HeaderValue::from_str(&id) {
         response.headers_mut().insert(REQUEST_ID_HEADER, value);
     }

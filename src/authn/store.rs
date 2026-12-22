@@ -17,6 +17,9 @@ pub enum SessionStoreError {
 
 /// Keeps sessions in Valkey.
 ///
+/// Each method is one client span, named for its main command, with `db.system.name = "redis"`: OpenTelemetry's
+/// name for the protocol Valkey speaks.
+///
 /// Each session is stored at `session:<id>`, expiring with its token, and indexed per user in the sorted set
 /// `user:<user-id>:sessions`, scored by expiry in epoch milliseconds, so a user's live sessions can be listed.
 #[derive(Clone)]
@@ -41,6 +44,11 @@ impl SessionStore {
     /// # Errors
     ///
     /// Fails if Valkey does.
+    #[tracing::instrument(
+        name = "SET",
+        skip_all,
+        fields(otel.kind = "client", db.system.name = "redis", db.operation.name = "SET")
+    )]
     pub async fn write(&self, id: &str, session: &UserSession) -> Result<(), SessionStoreError> {
         let value = serde_json::to_string(session)?;
         let expires_at = u64::try_from(session.expiration.timestamp()).unwrap_or(0);
@@ -66,6 +74,11 @@ impl SessionStore {
     /// # Errors
     ///
     /// Fails if Valkey does or the stored value can't be decoded.
+    #[tracing::instrument(
+        name = "GET",
+        skip_all,
+        fields(otel.kind = "client", db.system.name = "redis", db.operation.name = "GET")
+    )]
     pub async fn read(&self, id: &str) -> Result<Option<UserSession>, SessionStoreError> {
         let value: Option<String> = self.connection.clone().get(session_key(id)).await?;
         Ok(value.map(|value| serde_json::from_str(&value)).transpose()?)
@@ -76,6 +89,11 @@ impl SessionStore {
     /// # Errors
     ///
     /// Fails if Valkey does.
+    #[tracing::instrument(
+        name = "DEL",
+        skip_all,
+        fields(otel.kind = "client", db.system.name = "redis", db.operation.name = "DEL")
+    )]
     pub async fn invalidate(&self, id: &str) -> Result<(), SessionStoreError> {
         let Some(session) = self.read(id).await? else {
             return Ok(());
@@ -96,6 +114,11 @@ impl SessionStore {
     /// # Errors
     ///
     /// Fails if Valkey does or a stored value can't be decoded.
+    #[tracing::instrument(
+        name = "ZRANGE",
+        skip_all,
+        fields(otel.kind = "client", db.system.name = "redis", db.operation.name = "ZRANGE")
+    )]
     pub async fn list_by_user(&self, user_id: &str) -> Result<Vec<UserSession>, SessionStoreError> {
         let mut connection = self.connection.clone();
         let key = user_sessions_key(user_id);

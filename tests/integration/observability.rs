@@ -1,0 +1,186 @@
+//! `/health`, `/metrics`, and the spans one request produces.
+
+use axum::body::Body;
+use axum::http::Request;
+use opentelemetry::trace::{SpanKind, TraceId, TracerProvider as _};
+use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
+use rust_service_template::telemetry::{self, Metrics, SpanMetricsLayer};
+use serde_json::json;
+use tracing_subscriber::Layer as _;
+use tracing_subscriber::layer::SubscriberExt as _;
+
+use crate::support::{Test, TestContext, tests, user};
+
+pub fn tests() -> Vec<Test> {
+    tests!(
+        health_reports_postgres_and_valkey,
+        metrics_cover_http_database_and_pool,
+        requests_trace_their_dependencies,
+        incoming_trace_context_is_continued,
+    )
+}
+
+async fn health_reports_postgres_and_valkey(cx: TestContext) {
+    let response = cx.anonymous().get("/health").await;
+    assert_eq!(response.status, 200, "{response:?}");
+    assert_eq!(
+        response.body,
+        json!({"status": "up", "details": {"postgres": {"status": "up"}, "valkey": {"status": "up"}}})
+    );
+}
+
+async fn metrics_cover_http_database_and_pool(cx: TestContext) {
+    let metrics = Metrics::prometheus_only();
+    // The database metrics come from spans: capture this thread's (the request runs on it), not other tests'.
+    let _subscriber =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(SpanMetricsLayer::new(metrics.meter())));
+
+    let mut client = cx.signed_in(&user()).await;
+    client.app = cx.app_with_metrics(metrics);
+    assert_eq!(client.get("/api/v1/todos").await.status, 200);
+    client.get("/no-such-path").await;
+
+    let response = client.get("/metrics").await;
+    assert_eq!(response.status, 200);
+    let body = String::from_utf8(response.raw.clone()).expect("UTF-8");
+    let series = |name: &str, labels: &[&str]| {
+        body.lines()
+            .filter(|line| line.starts_with(&format!("{name}{{")))
+            .any(|line| labels.iter().all(|label| line.contains(label)))
+    };
+    let cases: &[(&str, &[&str])] = &[
+        (
+            "http_server_request_duration_seconds_bucket",
+            &[
+                r#"http_request_method="GET""#,
+                r#"http_response_status_code="200""#,
+                r#"http_route="/api/v1/todos""#,
+            ],
+        ),
+        (
+            "db_client_operation_duration_seconds_count",
+            &[
+                r#"db_system_name="postgresql""#,
+                r#"db_operation_name="SELECT""#,
+                r#"db_collection_name="todo""#,
+            ],
+        ),
+        (
+            "db_client_operation_duration_seconds_count",
+            &[r#"db_system_name="redis""#, r#"db_operation_name="GET""#],
+        ),
+        ("db_client_connection_count", &[r#"db_client_connection_state="idle""#]),
+        (
+            "db_client_connection_max",
+            &[r#"db_client_connection_pool_name="postgres""#],
+        ),
+    ];
+    for (name, labels) in cases {
+        assert!(series(name, labels), "missing {name} {labels:?}:\n{body}");
+    }
+    assert!(body.contains("# HELP http_server_request_duration_seconds Duration of HTTP server requests."));
+    // An unmatched path has no route label, so unknown paths can't grow the metric's cardinality.
+    let unmatched = body
+        .lines()
+        .filter(|line| line.starts_with("http_server_request_duration_seconds_count{"))
+        .find(|line| line.contains(r#"http_response_status_code="404""#))
+        .expect("the 404 is counted");
+    assert!(!unmatched.contains("http_route"), "{unmatched}");
+}
+
+/// Records this thread's spans in memory while the returned guard lives.
+fn record_spans() -> (InMemorySpanExporter, tracing::subscriber::DefaultGuard) {
+    let exporter = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(exporter.clone())
+        .build();
+    let layer = tracing_opentelemetry::layer()
+        .with_tracer(provider.tracer("test"))
+        .with_filter(telemetry::span_filter());
+    let guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
+    (exporter, guard)
+}
+
+fn named<'a>(spans: &'a [SpanData], name: &str) -> Vec<&'a SpanData> {
+    spans.iter().filter(|span| span.name == name).collect()
+}
+
+fn attribute(span: &SpanData, key: &str) -> Option<String> {
+    span.attributes
+        .iter()
+        .find(|kv| kv.key.as_str() == key)
+        .map(|kv| kv.value.to_string())
+}
+
+async fn requests_trace_their_dependencies(cx: TestContext) {
+    let client = cx.signed_in(&user()).await;
+    let (exporter, _guard) = record_spans();
+    assert_eq!(client.get("/api/v1/todo-lists").await.status, 200);
+    assert_eq!(client.get("/api/v1/todo-lists").await.status, 200);
+    let spans = exporter.get_finished_spans().expect("spans");
+
+    let servers = named(&spans, "GET /api/v1/todo-lists");
+    assert_eq!(
+        servers.len(),
+        2,
+        "one server span per request, named by route: {spans:#?}"
+    );
+    let trace = servers[0].span_context.trace_id();
+    assert_ne!(
+        trace,
+        servers[1].span_context.trace_id(),
+        "each request is its own trace"
+    );
+    assert_eq!(servers[0].span_kind, SpanKind::Server);
+    assert_eq!(
+        attribute(servers[0], "http.route").as_deref(),
+        Some("/api/v1/todo-lists")
+    );
+    assert_eq!(
+        attribute(servers[0], "http.response.status_code").as_deref(),
+        Some("200")
+    );
+    assert!(attribute(servers[0], "request_id").is_some_and(|id| id.len() == 32));
+
+    let in_trace: Vec<&SpanData> = spans.iter().filter(|s| s.span_context.trace_id() == trace).collect();
+    let has = |predicate: &dyn Fn(&SpanData) -> bool| in_trace.iter().any(|span| predicate(span));
+    assert!(
+        has(&|s| s.name == "openfga.listObjects" && s.span_kind == SpanKind::Client),
+        "OpenFGA: {in_trace:#?}"
+    );
+    assert!(
+        has(&|s| attribute(s, "db.system.name").as_deref() == Some("postgresql")),
+        "Postgres: {in_trace:#?}"
+    );
+    assert!(
+        has(&|s| s.name == "GET" && attribute(s, "db.system.name").as_deref() == Some("redis")),
+        "Valkey"
+    );
+    assert!(
+        in_trace
+            .iter()
+            .filter(|s| s.span_kind != SpanKind::Server)
+            .all(|s| s.parent_span_id != opentelemetry::trace::SpanId::INVALID),
+        "every dependency span has a parent"
+    );
+}
+
+async fn incoming_trace_context_is_continued(cx: TestContext) {
+    let client = cx.signed_in(&user()).await;
+    let (exporter, _guard) = record_spans();
+    let trace = "4bf92f3577b34da6a3ce929d0e0e4736";
+    let request = Request::get("/api/v1/todos")
+        .header("traceparent", format!("00-{trace}-00f067aa0ba902b7-01"))
+        .body(Body::empty())
+        .expect("request");
+    assert_eq!(client.request(request).await.status, 200);
+
+    let spans = exporter.get_finished_spans().expect("spans");
+    let server = named(&spans, "GET /api/v1/todos");
+    assert_eq!(server.len(), 1, "{spans:#?}");
+    assert_eq!(
+        server[0].span_context.trace_id(),
+        TraceId::from_hex(trace).expect("hex")
+    );
+    assert_eq!(server[0].parent_span_id.to_string(), "00f067aa0ba902b7");
+}

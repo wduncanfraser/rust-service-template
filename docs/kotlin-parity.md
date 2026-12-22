@@ -89,7 +89,25 @@ These don't change behavior:
 - **Atomic tuple writes.** All three write tuples inside the database transaction. In Rust a failed write returns
   early with `?`, which drops the uncommitted transaction and so rolls it back.
 
+## Observability differences
+
+These are deliberate. They don't change the API, but they change what an operator sees.
+
+| What | Rust | Go | Kotlin |
+|---|---|---|---|
+| Metrics library | OpenTelemetry metrics → Prometheus (`/metrics`) or OTLP, by `OTEL_METRICS_EXPORTER` | OpenTelemetry metrics → Prometheus | Micrometer → Prometheus |
+| HTTP metric | `http_server_request_duration_seconds`, semconv labels | same | `ktor_http_server_requests_seconds` |
+| DB metrics | `db_client_operation_duration_seconds` from the repository spans; pool `db_client_connection_count`/`_max` | `db_client_operation_duration_seconds` (otelpgx), `pgxpool_*` | R2DBC pool gauges |
+| Runtime metrics | semconv `process_*` (Linux only) and `tokio_*`, from third-party OpenTelemetry instrumentation crates | Go runtime and Prometheus process collectors | JVM binders |
+| Postgres spans | one per repository function (`SELECT todo_list`), hand-instrumented: sqlx has no OpenTelemetry instrumentation | one per query (otelpgx) | one per query (R2DBC) |
+| Valkey spans | one per session-store method, named for its command (`GET`, `SET`, `DEL`, `ZRANGE`) | one per command (redisotel) | one per command (Lettuce) |
+| Trace propagation to OpenFGA and Discord | none | both (instrumented HTTP client) | Discord only |
+| Log correlation | `request_id` and `trace_id` on the server span, inside each line's `spans` list | top-level `request_id`, `trace_id`, `span_id` | `trace_id` via the MDC appender |
+| `/health` | Postgres and Valkey, cached 1 s; `{"status","details":{"postgres","valkey"}}` | same checks and cache, the health library's body | Cohort: pool, Valkey, thread deadlocks, Cohort's body |
+| OTLP protocols | `http/protobuf` (default) and plaintext `grpc` | autoexport: both | autoconfigure: both |
+
+`OTEL_TRACES_EXPORTER` defaults to `none` in all three.
+
 ## Not yet ported
 
-- Health checks (`/health`), metrics (`/metrics`) and OpenTelemetry tracing.
 - Coverage upload to Codecov.

@@ -5,5 +5,6 @@ pub mod authn;
 pub mod config;
 pub mod core;
 pub mod http;
+pub mod telemetry;
 pub mod todo;
 pub mod todo_list;
