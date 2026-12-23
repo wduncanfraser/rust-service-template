@@ -408,6 +408,7 @@ components:
       description: The name of the Todo.
       example: Cook dinner
       minLength: 1
+      maxLength: 255
     CreatedAt:
       type: string
       description: Date and time which is set automatically when the resource is created.
@@ -485,10 +486,12 @@ components:
       description: The name of the Todo list.
       example: Shopping
       minLength: 1
+      maxLength: 255
     TodoListDescription:
       type: string
       description: An optional description of the Todo list.
       example: Weekly grocery shopping items
+      minLength: 1
     TodoListResponse:
       type: object
       description: A todo list.
@@ -524,6 +527,7 @@ components:
       description: An optional description of the Todo list. `null` is the same as leaving it out.
       example: Weekly grocery shopping items
       nullable: true
+      minLength: 1
     CreateTodoListRequest:
       type: object
       required:

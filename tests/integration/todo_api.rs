@@ -59,7 +59,7 @@ async fn create_rejects_bad_names_and_unknown_lists(cx: TestContext) {
     client
         .post(&todos, json!({"name": "x".repeat(256)}))
         .await
-        .assert_problem(422, "unprocessable-entity");
+        .assert_problem(400, "bad-request");
 
     let unknown = Uuid::new_v4();
     let response = client
