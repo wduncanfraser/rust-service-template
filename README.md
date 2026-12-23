@@ -251,17 +251,17 @@ within a day of expiry refreshes the tokens and re-issues the cookie. Handlers r
   request's server span, which carries `request_id` and `trace_id`; each request ends with an access-log line.
 - **Traces.** Each request gets a server span named by route (`GET /api/v1/todo-lists/{list-id}`), continuing the
   caller's trace if the request has a `traceparent` header. Under it are client spans for Postgres (one per repository
-  function, e.g. `SELECT todo_list`), Valkey (`GET`, `SET`, ...), OpenFGA (`openfga.check`, `openfga.listObjects`,
+  function, e.g. `SELECT todo_list`), Redis (`GET`, `SET`, ...), OpenFGA (`openfga.check`, `openfga.listObjects`,
   ...) and the OAuth provider. Instrumentation only creates `tracing` spans (`#[tracing::instrument]` on repository
   and session-store functions); `telemetry::init` turns them into OpenTelemetry spans. Only this crate's spans are
   exported, not the debug spans of libraries such as hyper.
 - **Metrics** are OpenTelemetry instruments named by the semantic conventions: HTTP request duration, database
-  operation duration (derived from the Postgres and Valkey spans), Postgres pool connections, and process (Linux
+  operation duration (derived from the Postgres and Redis spans), Postgres pool connections, and process (Linux
   only) and Tokio runtime metrics. They're served in Prometheus format at `/metrics` by default;
   `OTEL_METRICS_EXPORTER=otlp` pushes them to the OTLP endpoint instead (every 60 s, `OTEL_METRIC_EXPORT_INTERVAL`),
   and `prometheus,otlp` does both.
-- **Health.** `/health` pings Postgres and Valkey, and asks OpenFGA for the store's model (2 s timeout each): 200 with
-  `{"status":"up","details":{"postgres":{"status":"up"},"valkey":{"status":"up"},"openfga":{"status":"up"}}}`, or 503
+- **Health.** `/health` pings Postgres and Redis, and asks OpenFGA for the store's model (2 s timeout each): 200 with
+  `{"status":"up","details":{"postgres":{"status":"up"},"redis":{"status":"up"},"openfga":{"status":"up"}}}`, or 503
   with the failing check `down`. Results are reused for a second, so a burst of probes can't hammer the dependencies.
   Failures are logged, never returned. The service starts while any of them is down: each is connected on first use,
   and `/health` reports unready until all three answer.
@@ -295,7 +295,7 @@ in that module's `tests![...]`. `TestContext` has the test's `pool`, the `author
 the services. For HTTP tests, `cx.signed_in(user)` returns a client with a stored session (`cx.anonymous()`, one
 without); it sends requests through the whole router in process, no port needed.
 
-`tests/integration/observability.rs` checks that a request's Postgres, Valkey and OpenFGA spans share its trace, that
+`tests/integration/observability.rs` checks that a request's Postgres, Redis and OpenFGA spans share its trace, that
 consecutive requests get separate traces, and that an incoming `traceparent` is continued.
 
 ## Container

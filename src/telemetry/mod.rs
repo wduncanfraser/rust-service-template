@@ -3,7 +3,7 @@
 //! - **Logs:** JSON on stdout through `tracing`. Every line written during a request lists its spans (`spans`),
 //!   starting with the request's server span, which carries `request_id` and `trace_id`.
 //! - **Traces:** `tracing` spans become OpenTelemetry spans ([`tracing_opentelemetry`]): one server span per
-//!   request ([`http::trace`]), and client spans for Postgres, Valkey, OpenFGA and the OAuth provider. The
+//!   request ([`http::trace`]), and client spans for Postgres, Redis, OpenFGA and the OAuth provider. The
 //!   exporter is configured by the standard `OTEL_*` environment variables, and **export is off by default**:
 //!   spans and trace ids exist, but go nowhere until `OTEL_TRACES_EXPORTER=otlp`.
 //! - **Metrics:** OpenTelemetry instruments, scraped in Prometheus format on `/metrics` ([`routes`]) by default,

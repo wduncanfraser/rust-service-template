@@ -67,7 +67,7 @@ pub struct OAuth {
     pub post_login_redirect_url: String,
 }
 
-/// The Valkey (Redis-compatible) session store.
+/// The Redis session store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Redis {
     /// `REDIS_HOST`. Default `localhost`.

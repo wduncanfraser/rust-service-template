@@ -54,7 +54,7 @@ Cargo workspace:
   - `http/`: `problem` (`Problem`, shared `types`/`messages`, `parse_id`), `handler` (`respond!`, `user()`),
     `middleware` (request id, access log, panic response), `contract` (rewrites the generated router's
     rejections), `page` (`page_request`, `pagination`), `swagger`.
-  - `authn/`: `UserSession`, `Signer` (cookie HMAC), `SessionStore` (Valkey), `DiscordProvider`, `Authenticator`
+  - `authn/`: `UserSession`, `Signer` (cookie HMAC), `SessionStore` (Redis), `DiscordProvider`, `Authenticator`
     (`/login`, `/callback`, `/logout`, `/sessions`) and `require_session`.
   - `telemetry/`: `init` (JSON logs; tracer and meter providers from `OTEL_*`; process and Tokio metrics), `Metrics`
     (the meter and the `/metrics` registry), `http` (`trace`: the server span and `http.server.request.duration`;
@@ -133,7 +133,7 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
 - The generated router's rejections (types under `https://openapi-to-rust.dev/problems/`) are rewritten to
   `bad-request` problems whose `errors` are the contract's error items (`http::problem::ErrorItem`, with the
   service's own `Code` and detail); its 422 for schema violations becomes 400, keeping 422 for service rules.
-- Session layout in Valkey (`session:<id>`, sorted set `user:<user-id>:sessions` scored by expiry ms) and the cookie
+- Session layout in Redis (`session:<id>`, sorted set `user:<user-id>:sessions` scored by expiry ms) and the cookie
   format (`<id>/<hex HMAC-SHA256(id)>`) are shared with the sibling templates: don't change them casually.
 - Discord endpoints are `DiscordEndpoints` so tests can point them at a stand-in.
 
@@ -141,7 +141,7 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
 
 - Instrument with `tracing` only: `#[tracing::instrument(name = "SELECT todo_list", skip_all, fields(otel.kind =
   "client", db.system.name = "postgresql", db.operation.name = ..., db.collection.name = ...))]` on every new
-  repository function (and `db.system.name = "redis"` for Valkey). The `db.*` fields also feed the duration metric.
+  repository function (`db.system.name = "redis"` for session-store methods). The `db.*` fields also feed the duration metric.
   Create instruments from the meter in `telemetry::Metrics` (passed in, like `RequestMetrics` and the pool gauges),
   never from `opentelemetry::global`: `init` sets the global meter provider only for the process and Tokio crates.
 - Only spans with this crate's target are exported (`telemetry::span_filter`); library spans stay out.

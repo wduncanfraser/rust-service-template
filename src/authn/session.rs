@@ -11,7 +11,7 @@ const REFRESH_BUFFER: TimeDelta = TimeDelta::days(1);
 /// Session ids are 32 random bytes in hex.
 const SESSION_ID_BYTES: usize = 32;
 
-/// The server-side session, stored as JSON in Valkey. The tokens never leave the server.
+/// The server-side session, stored as JSON in Redis. The tokens never leave the server.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserSession {
@@ -39,7 +39,7 @@ impl std::fmt::Debug for UserSession {
 }
 
 /// Signs the session ids carried in the cookie as `<id>/<hex HMAC-SHA256(id)>`, so a client can't forge or
-/// guess one. The session data itself stays in Valkey.
+/// guess one. The session data itself stays in Redis.
 #[derive(Clone)]
 pub struct Signer {
     key: Vec<u8>,
