@@ -92,7 +92,7 @@ async fn schema_violations_are_400(cx: TestContext) {
             body_error("/name", "INVALID_SIZE", "Does not meet the length constraint."),
         ),
         // The generator validates a nullable string as `anyOf: [string, null]` and reports only the `anyOf`, so an
-        // empty description is a generic violation rather than a length one.
+        // empty description is a generic violation rather than a length one (openapi-to-rust#142).
         (
             json!({"name": "ok", "description": ""}),
             body_error("/description", "GENERIC_VALIDATION_ERROR", "Is invalid."),

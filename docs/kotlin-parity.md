@@ -46,7 +46,7 @@ marks a deliberate difference.
 
 | Behavior | Rust | Kotlin | Resolution |
 |---|---|---|---|
-| An empty `description` | item `GENERIC_VALIDATION_ERROR` (`Is invalid.`) | item `INVALID_SIZE`, as in Go | Until openapi-to-rust reports the failing branch of a nullable field: it validates `nullable` as `anyOf: [string, null]` and reports only the `anyOf` |
+| An empty `description` | item `GENERIC_VALIDATION_ERROR` (`Is invalid.`) | item `INVALID_SIZE`, as in Go | Until openapi-to-rust reports the failing branch of a nullable field: it validates `nullable` as `anyOf: [string, null]` and reports only the `anyOf` ([openapi-to-rust#142](https://github.com/gpu-cli/openapi-to-rust/issues/142)) |
 
 Everything else at the HTTP edge matches Kotlin and Go: problem types, titles and details (not-found, forbidden,
 validation and server-error messages), `instance` as `urn:request:<X-Request-Id>`, malformed path ids as 404, paging
