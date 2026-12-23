@@ -159,29 +159,34 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
 
 ### Background jobs (`core::jobs`)
 
-A hand-rolled Postgres queue (the `job` table). Enqueue with `jobs::enqueue(&mut tx, kind, payload)` inside the caller's
-transaction, so the job commits with the change. A `jobs::JobHandler` runs a `jobs::Kind`, which sets the kind's
-`max_attempts` and `timeout` (per kind, in code; `JOBS_RETENTION`/`JOBS_POLL_INTERVAL` are the deployment settings); add
-it to the `Worker::new` call in `AppState::new` (and in `TestContext::jobs`). `Worker::new` adds `PurgeJobHandler`
-itself. Handlers must be idempotent (at-least-once: a lost lease reruns one). An `interval` makes a kind recurring (one
-row, rescheduled after each run). The started worker samples the queue into the `jobs.due`/`jobs.dead`/`jobs.lag`
-gauges. `main.rs` starts the workers next to the server and stops them on shutdown; `JOBS_WORKERS=0` runs none.
-Integration tests run jobs with `cx.run_due_jobs()` and count them with `cx.job_count(kind)`. Semantics are in the
-README's Background jobs section.
+A hand-rolled Postgres queue (the `job` table; queries in the private `core::jobs::repository`). Services enqueue with
+`jobs::enqueue(&mut tx, kind, payload)` inside their transaction, so the job commits with the change; it returns an
+`Unexpected` on failure, and is the only part of the queue they use. A `jobs::JobHandler` runs a `jobs::Kind`, which
+sets the kind's `max_attempts` and `timeout` (per kind, in code; `JOBS_RETENTION`/`JOBS_POLL_INTERVAL` are the
+deployment settings); add it to the `Worker::new` call in `AppState::new` (and in `TestContext::jobs`). `Worker::new`
+adds `PurgeJobHandler` itself. Handlers must be idempotent (at-least-once: a lost lease reruns one). An `interval` makes
+a kind recurring (one row, rescheduled after each run). The started worker samples the queue into the
+`jobs.due`/`jobs.dead`/`jobs.lag` gauges. `main.rs` starts the workers next to the server and stops them on shutdown;
+`JOBS_WORKERS=0` runs none. Integration tests run jobs with `cx.run_due_jobs()` and count them with
+`cx.job_count(kind)`. Semantics are in the README's Background jobs section.
 
 ### Idempotency keys (`core::idempotency`)
 
-The two creates take an optional `Idempotency-Key` header, which the generated router passes to the handler. The
-handler builds an `Option<idempotency::Request<T>>` from the optional key with
-`idempotency_key.map(|key| http::idempotency::request(&user, key, encode)).transpose()?`
-(the fingerprint comes from `fingerprint_requests`; `encode` renders the created value as its contract body) and passes
-it to the service's `create`, which returns an `Outcome`: `Created(value)`, or `Replayed(response)`, which the handler
-turns back into the contract type with `http::idempotency::replayed`. The service calls `Idempotency::claim` at the
-start of its transaction and returns the replay if there is one, then `Idempotency::complete` before commit, so the key
-row (`idempotency_key`, queried by `core::idempotency::repository`) commits with the resource. A key reused with a
-different fingerprint is `IdempotencyError::KeyReused` → the service's `IdempotencyKeyReused` →
-`Problem::idempotency_key_reused` (a 422 with a `header` error item). Expiry is `IDEMPOTENCY_TTL`;
-`idempotency::PurgeJobHandler` (`idempotency.purge_expired`) deletes expired rows. Semantics are in the README's Idempotency keys section.
+The two creates take an optional `Idempotency-Key` header, which the generated router passes to the handler. The handler
+builds an `Option<idempotency::Request<T>>` from the optional key with `idempotency_key.map(|key|
+http::idempotency::request(&user, key, encode)).transpose()?` (the fingerprint comes from `fingerprint_requests`;
+`encode` renders the created value as its contract body) and passes it to the service's `create`, which returns an
+`Outcome`: `Created(value)`, or `Replayed(response)`, which the handler turns back into the contract type with
+`http::idempotency::replayed`. The service runs its create through `self.idempotency.run(&mut tx, idempotent, async |tx|
+{ ... })` and then commits, so the key row (`idempotency_key`, queried by the private `core::idempotency::repository`)
+commits with the resource. A key reused with a different fingerprint is `IdempotencyError::KeyReused` → the service's
+`IdempotencyKeyReused` → `Problem::idempotency_key_reused` (a 422 with a `header` error item). Expiry is
+`IDEMPOTENCY_TTL`; `idempotency::PurgeJobHandler` (`idempotency.purge_expired`) deletes expired rows. Semantics are in
+the README's Idempotency keys section.
+
+Both modules keep the same boundary, as should any mechanism reused across features: expose only what using it takes
+plus the caller's transaction (`&mut PgConnection`), and its own error type; the repository and its row types stay
+private.
 
 ### Testing
 

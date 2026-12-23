@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Method, Request, header};
-use rust_service_template::core::idempotency::{self, Idempotency, Key, Outcome, Response};
+use rust_service_template::core::idempotency::{self, Idempotency, IdempotencyError, Key, Outcome, Response};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -166,14 +166,13 @@ async fn waits_for_the_transaction_holding_the_key(cx: TestContext) {
     };
     let create = async |value: &str, hold: Duration| {
         let mut tx = cx.pool.begin().await.expect("begin");
-        let outcome = if let Some(replay) = store.claim(&mut tx, &request.key).await.expect("claim") {
-            Outcome::Replayed(replay)
-        } else {
-            tokio::time::sleep(hold).await;
-            let value = value.to_owned();
-            store.complete(&mut tx, &request, &value).await.expect("complete");
-            Outcome::Created(value)
-        };
+        let outcome = store
+            .run(&mut tx, Some(&request), async |_| -> Result<String, IdempotencyError> {
+                tokio::time::sleep(hold).await;
+                Ok(value.to_owned())
+            })
+            .await
+            .expect("run");
         tx.commit().await.expect("commit");
         outcome
     };

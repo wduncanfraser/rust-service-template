@@ -186,23 +186,20 @@ impl TodoService {
         )
         .await?;
         let mut tx = self.pool.begin().await?;
-        if let Some(request) = idempotent
-            && let Some(replay) = self.idempotency.claim(&mut tx, &request.key).await?
-        {
-            tx.commit().await?;
-            return Ok(Outcome::Replayed(replay));
-        }
-        let todo = repository::upsert(&mut tx, &input.into_save(list_id, user_id))
-            .await
-            .map_err(Unexpected::from)?;
-        self.authorization
-            .write_tuples(&[parent_link(todo.id, list_id)])
+        let outcome = self
+            .idempotency
+            .run(&mut tx, idempotent, async |tx| -> Result<Todo, TodoError> {
+                let todo = repository::upsert(tx, &input.into_save(list_id, user_id))
+                    .await
+                    .map_err(Unexpected::from)?;
+                self.authorization
+                    .write_tuples(&[parent_link(todo.id, list_id)])
+                    .await?;
+                Ok(todo)
+            })
             .await?;
-        if let Some(request) = idempotent {
-            self.idempotency.complete(&mut tx, request, &todo).await?;
-        }
         tx.commit().await?;
-        Ok(Outcome::Created(todo))
+        Ok(outcome)
     }
 
     /// Renames a todo and sets its completion. Requires `can_write`.
