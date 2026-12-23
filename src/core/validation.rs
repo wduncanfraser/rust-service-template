@@ -14,19 +14,55 @@
 //! assert_eq!(errors.len(), 2);
 //! ```
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 /// The longest list or todo name, in characters.
 pub const ITEM_NAME_MAX_LENGTH: usize = 255;
 
-/// A check on a value: `None` if it passes, or the failure message.
-pub type Rule<T> = Box<dyn Fn(&T) -> Option<String> + Send + Sync>;
+/// A machine-readable error code: the `code` of an error item, as the API contract lists them. Rules use the
+/// ones that describe them; the HTTP layer uses all of them for requests that don't match the contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Code {
+    FieldRequired,
+    GenericValidationError,
+    InvalidFormat,
+    InvalidSize,
+    RequestDeserializationError,
+    ValueTooLarge,
+    ValueTooSmall,
+}
 
-/// One failed rule on one field.
+impl Code {
+    /// The code as the API spells it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::FieldRequired => "FIELD_REQUIRED",
+            Self::GenericValidationError => "GENERIC_VALIDATION_ERROR",
+            Self::InvalidFormat => "INVALID_FORMAT",
+            Self::InvalidSize => "INVALID_SIZE",
+            Self::RequestDeserializationError => "REQUEST_DESERIALIZATION_ERROR",
+            Self::ValueTooLarge => "VALUE_TOO_LARGE",
+            Self::ValueTooSmall => "VALUE_TOO_SMALL",
+        }
+    }
+}
+
+/// A failed rule: its code and a human-readable message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub code: Code,
+    pub message: String,
+}
+
+/// A check on a value: `None` if it passes, or the failure.
+pub type Rule<T> = Box<dyn Fn(&T) -> Option<Failure> + Send + Sync>;
+
+/// One failed rule on one field. `path` names the field, with dots for nesting (`name`, `a.b`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldError {
     pub path: String,
+    pub code: Code,
     pub message: String,
 }
 
@@ -51,16 +87,6 @@ impl ValidationErrors {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
-    }
-
-    /// Messages grouped by field path: the shape of a Problem Details `errors` member.
-    #[must_use]
-    pub fn by_field(&self) -> BTreeMap<&str, Vec<&str>> {
-        let mut fields: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for error in &self.0 {
-            fields.entry(&error.path).or_default().push(&error.message);
-        }
-        fields
     }
 }
 
@@ -92,9 +118,10 @@ impl Validator {
     /// Applies `rules` to a value.
     pub fn field<T: ?Sized>(&mut self, path: &str, value: &T, rules: &[Rule<T>]) -> &mut Self {
         for rule in rules {
-            if let Some(message) = rule(value) {
+            if let Some(Failure { code, message }) = rule(value) {
                 self.errors.push(FieldError {
                     path: path.to_owned(),
+                    code,
                     message,
                 });
             }
@@ -126,12 +153,30 @@ impl Validator {
 
 /// At least `n` characters (not bytes).
 pub fn min_length(n: usize) -> Rule<str> {
-    Box::new(move |s: &str| (s.chars().count() < n).then(|| format!("must have at least {n} characters")))
+    Box::new(move |s: &str| {
+        (s.chars().count() < n).then(|| Failure {
+            code: Code::InvalidSize,
+            message: format!("Must have at least {}.", characters(n)),
+        })
+    })
 }
 
 /// At most `n` characters (not bytes).
 pub fn max_length(n: usize) -> Rule<str> {
-    Box::new(move |s: &str| (s.chars().count() > n).then(|| format!("must have at most {n} characters")))
+    Box::new(move |s: &str| {
+        (s.chars().count() > n).then(|| Failure {
+            code: Code::InvalidSize,
+            message: format!("Must have at most {}.", characters(n)),
+        })
+    })
+}
+
+fn characters(n: usize) -> String {
+    if n == 1 {
+        "1 character".to_owned()
+    } else {
+        format!("{n} characters")
+    }
 }
 
 /// The shared rules for list and todo names: 1 to [`ITEM_NAME_MAX_LENGTH`] characters.
@@ -164,13 +209,17 @@ mod tests {
     fn item_name_rejects_empty_and_too_long() {
         let empty = validate_name("").expect_err("empty");
         assert_eq!(
-            empty.by_field(),
-            BTreeMap::from([("name", vec!["must have at least 1 characters"])])
+            empty.errors(),
+            [FieldError {
+                path: "name".to_owned(),
+                code: Code::InvalidSize,
+                message: "Must have at least 1 character.".to_owned(),
+            }]
         );
         let long = validate_name(&"a".repeat(ITEM_NAME_MAX_LENGTH + 1)).expect_err("too long");
         assert_eq!(
             long.to_string(),
-            "validation failed: name: must have at most 255 characters"
+            "validation failed: name: Must have at most 255 characters."
         );
     }
 

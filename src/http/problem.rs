@@ -1,14 +1,12 @@
 //! RFC 9457 Problem Details: every error response the service writes.
 
-use std::collections::BTreeMap;
-
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use todo_api::types::{ApiProblem, ApiProblemErrors};
+use todo_api::types::{ApiProblem, ErrorItem as ApiErrorItem};
 
 use crate::core::authorization::{Forbidden, Resource};
 use crate::core::error::ErrorChain;
-use crate::core::validation::ValidationErrors;
+use crate::core::validation::{Code, ValidationErrors};
 use crate::http::middleware::current_request_id;
 
 /// Problem `type` URIs, shared by every code path that builds them, so a category always reads the same.
@@ -23,7 +21,7 @@ pub mod types {
 }
 
 /// Fixed details, for categories where every call site uses the same text. Categories whose detail varies (not
-/// found names the id; bad request says what was wrong) have none.
+/// found names the id) have none.
 pub mod messages {
     pub const UNAUTHORIZED: &str = "Authentication failed, please try again";
     pub const AUTHENTICATION_REQUIRED: &str = "Authentication required";
@@ -31,7 +29,77 @@ pub mod messages {
     pub const SERVER_ERROR: &str = "Unhandled error, please try again later";
     pub const PROVIDER_UNAVAILABLE: &str = "Sign-in provider unavailable, please try again later";
     pub const BODY_TOO_LARGE: &str = "Request body too large";
-    pub const MALFORMED_REQUEST: &str = "Malformed request";
+    pub const UNSUPPORTED_MEDIA_TYPE: &str = "Unsupported media type";
+    /// The detail of a 400 whose `errors` say what's wrong with each field.
+    pub const CONTRACT_VIOLATION: &str = "The request doesn't match the API specification";
+}
+
+/// The source of an error item: a member of the request body, or a parameter or header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// An RFC 6901 JSON Pointer into the body; `""` is the whole body.
+    Pointer(String),
+    Parameter(String),
+    Header(String),
+    /// The request as a whole, or a part of it the service can't name.
+    Request,
+}
+
+/// One error in the request: where it is, its code and a human-readable detail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorItem {
+    pub source: Source,
+    pub code: Code,
+    pub detail: String,
+}
+
+impl ErrorItem {
+    /// A contract violation, whose detail is fixed per code: whichever library caught it, an upgrade can't
+    /// change the API's error output.
+    #[must_use]
+    pub fn contract(source: Source, code: Code) -> Self {
+        let detail = match code {
+            Code::FieldRequired => "Is required.",
+            Code::InvalidFormat => "Has an invalid type or format.",
+            Code::InvalidSize => "Does not meet the length constraint.",
+            Code::ValueTooSmall => "Is below the minimum.",
+            Code::ValueTooLarge => "Is above the maximum.",
+            Code::RequestDeserializationError => "Could not be parsed as JSON.",
+            Code::GenericValidationError => "Is invalid.",
+        };
+        Self {
+            source,
+            code,
+            detail: detail.to_owned(),
+        }
+    }
+
+    fn into_body(self) -> ApiErrorItem {
+        let (mut pointer, mut parameter, mut header) = (None, None, None);
+        match self.source {
+            Source::Pointer(value) => pointer = Some(value),
+            Source::Parameter(value) => parameter = Some(value),
+            Source::Header(value) => header = Some(value),
+            Source::Request => {}
+        }
+        ApiErrorItem {
+            code: self.code.as_str().to_owned(),
+            detail: self.detail,
+            header,
+            parameter,
+            pointer,
+        }
+    }
+}
+
+/// The RFC 6901 pointer for a path's segments; none is the whole document, `""`.
+pub fn json_pointer<'a>(segments: impl IntoIterator<Item = &'a str>) -> String {
+    let mut pointer = String::new();
+    for segment in segments {
+        pointer.push('/');
+        pointer.push_str(&segment.replace('~', "~0").replace('/', "~1"));
+    }
+    pointer
 }
 
 /// The Problem Details media type.
@@ -43,8 +111,8 @@ pub struct Problem {
     pub status: StatusCode,
     pub r#type: &'static str,
     pub detail: String,
-    /// Field-level messages, keyed by field path.
-    pub errors: Option<BTreeMap<String, Vec<String>>>,
+    /// What's wrong with specific parts of the request.
+    pub errors: Option<Vec<ErrorItem>>,
 }
 
 impl Problem {
@@ -108,20 +176,39 @@ impl Problem {
         )
     }
 
+    /// The 400 for a request that doesn't match the API specification, with an item for each error.
     #[must_use]
-    pub fn bad_request(detail: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, types::BAD_REQUEST, detail)
+    pub fn contract_violation(errors: Vec<ErrorItem>) -> Self {
+        Self {
+            errors: (!errors.is_empty()).then_some(errors),
+            ..Self::new(
+                StatusCode::BAD_REQUEST,
+                types::BAD_REQUEST,
+                messages::CONTRACT_VIOLATION,
+            )
+        }
     }
 
+    /// A contract violation with one error.
+    #[must_use]
+    pub fn violation(source: Source, code: Code) -> Self {
+        Self::contract_violation(vec![ErrorItem::contract(source, code)])
+    }
+
+    /// The 422 for failed business rules, with each rule's own message.
     #[must_use]
     pub fn validation_failed(errors: &ValidationErrors) -> Self {
-        let fields = errors
-            .by_field()
-            .into_iter()
-            .map(|(path, messages)| (path.to_owned(), messages.into_iter().map(str::to_owned).collect()))
+        let items = errors
+            .errors()
+            .iter()
+            .map(|error| ErrorItem {
+                source: Source::Pointer(json_pointer(error.path.split('.'))),
+                code: error.code,
+                detail: error.message.clone(),
+            })
             .collect();
         Self {
-            errors: Some(fields),
+            errors: Some(items),
             ..Self::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 types::VALIDATION_FAILED,
@@ -155,9 +242,9 @@ impl Problem {
             status: i64::from(self.status.as_u16()),
             detail: self.detail,
             instance: instance(),
-            errors: self.errors.map(|fields| ApiProblemErrors {
-                additional_properties: fields,
-            }),
+            errors: self
+                .errors
+                .map(|items| items.into_iter().map(ErrorItem::into_body).collect()),
         }
     }
 }
@@ -249,6 +336,13 @@ mod tests {
         });
         assert_eq!(problem.status, StatusCode::FORBIDDEN);
         assert_eq!(problem.detail, format!("Forbidden: missing 'can_write' on listId={id}"));
+    }
+
+    #[test]
+    fn json_pointers_escape_their_segments() {
+        assert_eq!(json_pointer([]), "");
+        assert_eq!(json_pointer(["name"]), "/name");
+        assert_eq!(json_pointer(["items", "0", "a/b~c"]), "/items/0/a~1b~0c");
     }
 
     #[test]

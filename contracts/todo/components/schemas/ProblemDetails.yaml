@@ -26,9 +26,10 @@ properties:
     format: uri-reference
     description: URI reference identifying the specific occurrence of the problem.
   errors:
-    type: object
-    description: Field-level validation errors, keyed by field path with a list of messages per field.
-    additionalProperties:
-      type: array
-      items:
-        type: string
+    type: array
+    description: >-
+      The errors in specific parts of the request, one item each. Today they appear on a 400 for a request that
+      doesn't match the API specification and on a 422 for one that breaks a business rule; other statuses may add items
+      with their own codes. A server fault isn't about the request, so a 500 has none.
+    items:
+      $ref: ./ErrorItem.yaml

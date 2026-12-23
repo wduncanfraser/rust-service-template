@@ -233,9 +233,9 @@ pub type NullableTodoListDescription = String;
 pub struct ApiProblem {
     ///Explanation specific to this occurrence of the problem.
     pub detail: String,
-    ///Field-level validation errors, keyed by field path with a list of messages per field.
+    ///The errors in specific parts of the request, one item each. Today they appear on a 400 for a request that doesn't match the API specification and on a 422 for one that breaks a business rule; other statuses may add items with their own codes. A server fault isn't about the request, so a 500 has none.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub errors: Option<ApiProblemErrors>,
+    pub errors: Option<Vec<ErrorItem>>,
     ///URI reference identifying the specific occurrence of the problem.
     pub instance: String,
     ///HTTP status code for this error occurrence.
@@ -245,11 +245,32 @@ pub struct ApiProblem {
     ///URI reference identifying the problem type.
     pub r#type: String,
 }
-///Field-level validation errors, keyed by field path with a list of messages per field.
-#[derive(Debug, Clone, Deserialize, Serialize, Default)]
-pub struct ApiProblemErrors {
-    /// Additional properties matching the spec's
-    /// `additionalProperties` value schema.
-    #[serde(flatten)]
-    pub additional_properties: std::collections::BTreeMap<String, Vec<String>>,
+///A single error in the request that caused the problem. At most one of `pointer`, `parameter` and `header` names its source; an item with none of them is about the request as a whole.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ErrorItem {
+    /**A machine-readable error code.
+
+    The list below contains all possible codes. As new codes are added, this list will be updated. An unknown
+    code is one added after the client was built: handle it by showing `detail`, and don't assume it is a
+    validation error.
+
+    - `FIELD_REQUIRED`: A required field or parameter is missing
+    - `GENERIC_VALIDATION_ERROR`: The value is invalid for a reason no other validation code describes
+    - `INVALID_FORMAT`: The value has the wrong type or could not be converted to the expected format
+    - `INVALID_SIZE`: The length of the value is not within constraints
+    - `REQUEST_DESERIALIZATION_ERROR`: The request body could not be parsed
+    - `VALUE_TOO_LARGE`: The value is above the maximum allowed
+    - `VALUE_TOO_SMALL`: The value is below the minimum allowed*/
+    pub code: String,
+    ///A human-readable explanation of the error. It may change; match on `code`.
+    pub detail: String,
+    ///The name of the header that caused the error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    ///The name of the query or path parameter that caused the error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parameter: Option<String>,
+    ///JSON Pointer (RFC 6901) to the member of the request body that caused the error, which may be a required member that is absent. The empty string is the whole body, e.g. for a body that can't be parsed: check whether the member is present, not whether it is truthy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<String>,
 }

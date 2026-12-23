@@ -11,9 +11,32 @@ import http from "k6/http";
 import type { Params, Response } from "k6/http";
 
 /**
- * Field-level validation errors, keyed by field path with a list of messages per field.
+ * A single error in the request that caused the problem. At most one of `pointer`, `parameter` and `header` names its source; an item with none of them is about the request as a whole.
  */
-export type ProblemDetailsErrors = { [key: string]: string[] };
+export interface ErrorItem {
+  /** JSON Pointer (RFC 6901) to the member of the request body that caused the error, which may be a required member that is absent. The empty string is the whole body, e.g. for a body that can't be parsed: check whether the member is present, not whether it is truthy. */
+  pointer?: string;
+  /** The name of the query or path parameter that caused the error. */
+  parameter?: string;
+  /** The name of the header that caused the error. */
+  header?: string;
+  /** A human-readable explanation of the error. It may change; match on `code`. */
+  detail: string;
+  /** A machine-readable error code.
+
+The list below contains all possible codes. As new codes are added, this list will be updated. An unknown
+code is one added after the client was built: handle it by showing `detail`, and don't assume it is a
+validation error.
+
+- `FIELD_REQUIRED`: A required field or parameter is missing
+- `GENERIC_VALIDATION_ERROR`: The value is invalid for a reason no other validation code describes
+- `INVALID_FORMAT`: The value has the wrong type or could not be converted to the expected format
+- `INVALID_SIZE`: The length of the value is not within constraints
+- `REQUEST_DESERIALIZATION_ERROR`: The request body could not be parsed
+- `VALUE_TOO_LARGE`: The value is above the maximum allowed
+- `VALUE_TOO_SMALL`: The value is below the minimum allowed */
+  code: string;
+}
 
 /**
  * RFC 9457 compliant error response
@@ -29,8 +52,8 @@ export interface ProblemDetails {
   detail: string;
   /** URI reference identifying the specific occurrence of the problem. */
   instance: string;
-  /** Field-level validation errors, keyed by field path with a list of messages per field. */
-  errors?: ProblemDetailsErrors;
+  /** The errors in specific parts of the request, one item each. Today they appear on a 400 for a request that doesn't match the API specification and on a 422 for one that breaks a business rule; other statuses may add items with their own codes. A server fault isn't about the request, so a 500 has none. */
+  errors?: ErrorItem[];
 }
 
 /**

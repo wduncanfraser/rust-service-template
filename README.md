@@ -335,11 +335,11 @@ instead.
 ## API Behavior
 
 Every error is RFC 9457 Problem Details (`application/problem+json`): `type`, `title` (the status text), `status`,
-`detail`, `instance` (`urn:request:<request id>`) and, for field errors, `errors` (field → messages).
+`detail`, `instance` (`urn:request:<request id>`) and, on a 400 or 422, `errors`.
 
 | Status | `type` (under `https://example.com/errors/`) | When |
 |---|---|---|
-| 400 | `bad-request` | The request breaks the spec: malformed JSON, an unparsable parameter, a missing field, a wrong type, an empty `name`, a `pageSize` outside 1–100. `errors` names the fields, never the submitted values. |
+| 400 | `bad-request` | The request breaks the spec: malformed JSON, an unparsable parameter, a missing field, a wrong type, an empty `name`, a `pageSize` outside 1–100 |
 | 401 | `unauthorized` | No valid session (`Authentication required`), or sign-in failed (`/callback`) |
 | 403 | `forbidden` | The user can read the resource but lacks the permission: `Forbidden: missing 'can_write' on listId=<id>` |
 | 404 | `not-found` | The resource doesn't exist, the user can't read it, or the id isn't a hyphenated UUID (any case): `Todo list not found: listId=<id>` |
@@ -352,6 +352,18 @@ Every error is RFC 9457 Problem Details (`application/problem+json`): `type`, `t
 
 Requests are checked against the spec by the generated router before any handler runs; a middleware
 (`http::contract`) rewrites its rejections into the shape above. Lock timeouts are 500s too.
+
+`errors` lists what's wrong, one item per error. Each item has a machine-readable `code` and a human-readable `detail`,
+and names its source: `pointer` (an RFC 6901 JSON Pointer into the request body; `""` is the whole body), `parameter` or
+`header`. The `ErrorItem` schema in the contract lists the codes. A 400's `detail` is `The request doesn't match the API
+specification` and its items have a fixed `detail` per code, in the service's own words: the router's message is logged,
+never returned. A 422's items carry the rule's own message:
+
+```json
+{"type": "https://example.com/errors/unprocessable-entity", "title": "Unprocessable Entity", "status": 422,
+ "detail": "Request validation failed", "instance": "urn:request:…",
+ "errors": [{"pointer": "/name", "code": "INVALID_SIZE", "detail": "Must have at most 255 characters."}]}
+```
 
 A request to `/api/v1` or `/sessions` without a valid session gets a 401, checked before the route, so an unknown path
 or wrong method is a 401 too. A frontend sends the user to `/login` itself; a redirect would take its `fetch` into
