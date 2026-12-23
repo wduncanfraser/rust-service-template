@@ -65,7 +65,8 @@ the framework's status text: `Payload Too Large` here and in Kotlin, `Request En
 500s in all three. CORS allows the `http` and `https` origins of each `CORS_ALLOWEDHOSTS` entry, with credentials,
 refuses a wildcard at startup, and serves any other origin without `Access-Control-Allow-Origin` (tower-http still sends
 `Access-Control-Allow-Credentials: true`, which a browser ignores without an allowed origin). All three refuse to start
-without the OAuth client id and secret, and start while Postgres is down, with `/health` unready until it answers.
+without the OAuth client id and secret, and start while Postgres, Valkey or OpenFGA is down, with `/health` unready
+until all three answer (the OpenFGA store and model are resolved on first use, and kept).
 
 The signed cookie is `<id>/<hex HMAC-SHA256>` in all three. Rust and Kotlin percent-encode the `/` as `%2F` and accept
 either form; Go sends and accepts only the plain `/`, so a Rust or Kotlin session doesn't work in Go.
@@ -93,7 +94,7 @@ These don't change behavior:
 - **Migrations in tests.** Rust and Kotlin build and run the migrations image; Go applies `db/migrations` with the
   dbmate Go library.
 - **OpenFGA client.** Rust uses gRPC (openfga-client); Kotlin and Go use the official SDKs over HTTP.
-- **OpenFGA store lookup by name.** Rust fails at startup if more than one store has the name; Go takes the first
+- **OpenFGA store lookup by name.** Rust fails the lookup if more than one store has the name; Go takes the first
   match. With `OPENFGA_STOREID` set, both use the id.
 - **OpenFGA in tests.** Rust provisions with the `fga/provision` image; Go and Kotlin create the store and write the
   model with the SDK.
@@ -131,7 +132,7 @@ These are deliberate. They don't change the API, but they change what an operato
 | Valkey spans | one per session-store method, named for its command (`GET`, `SET`, `DEL`, `ZRANGE`) | one per command (redisotel) | one per command (Lettuce) |
 | Trace propagation to OpenFGA and Discord | none | both (instrumented HTTP client) | Discord only |
 | Log correlation | `request_id` and `trace_id` on the server span, inside each line's `spans` list | top-level `request_id`, `trace_id`, `span_id` | `trace_id` via the MDC appender |
-| `/health` | Postgres and Valkey, cached 1 s; `{"status","details":{"postgres","valkey"}}` | same checks and cache, the health library's body | Cohort: Postgres, Valkey, thread deadlocks, Cohort's body |
+| `/health` | Postgres, Valkey and OpenFGA, cached 1 s; `{"status","details":{"postgres","valkey","openfga"}}` | same checks and cache, the health library's body | Cohort: Postgres, Valkey, OpenFGA, thread deadlocks, Cohort's body |
 | OTLP protocols | `http/protobuf` (default) and plaintext `grpc` | autoexport: both | autoconfigure: both |
 
 `OTEL_TRACES_EXPORTER` defaults to `none` in all three.

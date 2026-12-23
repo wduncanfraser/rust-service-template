@@ -221,8 +221,9 @@ implements it.
   delete can be retried. Postgres and OpenFGA are separate systems: if cleanup fails before any chunk is deleted, the
   row delete rolls back; if it fails partway, the list is gone but some tuples remain until the delete is retried.
 
-The store and its latest model are resolved once at startup. Provisioning a new model version takes effect at the next
-start.
+The store and its latest model are resolved on first use, not at startup, so the service starts while OpenFGA is down or
+not yet provisioned. A failed resolution is retried by the next call; once resolved they're kept, so provisioning a new
+model version takes effect at the next start.
 
 ## Authentication
 
@@ -259,11 +260,11 @@ within a day of expiry refreshes the tokens and re-issues the cookie. Handlers r
   only) and Tokio runtime metrics. They're served in Prometheus format at `/metrics` by default;
   `OTEL_METRICS_EXPORTER=otlp` pushes them to the OTLP endpoint instead (every 60 s, `OTEL_METRIC_EXPORT_INTERVAL`),
   and `prometheus,otlp` does both.
-- **Health.** `/health` pings Postgres and Valkey (2 s timeout each): 200 with
-  `{"status":"up","details":{"postgres":{"status":"up"},"valkey":{"status":"up"}}}`, or 503 with the failing check
-  `down`. Results are reused for a second, so a burst of probes can't hammer the dependencies. Failures are logged,
-  never returned. The service starts while Postgres is down: connections open on first use, and `/health` reports
-  unready until Postgres answers.
+- **Health.** `/health` pings Postgres and Valkey, and asks OpenFGA for the store's model (2 s timeout each): 200 with
+  `{"status":"up","details":{"postgres":{"status":"up"},"valkey":{"status":"up"},"openfga":{"status":"up"}}}`, or 503
+  with the failing check `down`. Results are reused for a second, so a burst of probes can't hammer the dependencies.
+  Failures are logged, never returned. The service starts while any of them is down: each is connected on first use,
+  and `/health` reports unready until all three answer.
 
 **Span export is off by default.** The template ships no tracing backend; choosing one belongs to whatever deploys the
 service. Spans and trace ids exist either way (they're in the logs), but go nowhere until you opt in:
