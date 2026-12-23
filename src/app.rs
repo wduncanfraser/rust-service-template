@@ -48,8 +48,8 @@ pub enum StartupError {
     Database(#[from] sqlx::Error),
     #[error("OpenFGA configuration is invalid")]
     Authorization(#[from] OpenFgaSetupError),
-    #[error("Valkey configuration is invalid")]
-    Valkey(#[from] redis::RedisError),
+    #[error("Redis configuration is invalid")]
+    Redis(#[from] redis::RedisError),
     #[error("can't build the OAuth HTTP client")]
     OAuth(#[from] reqwest::Error),
 }
@@ -57,7 +57,7 @@ pub enum StartupError {
 impl AppState {
     /// Builds the services. Instruments are created from `metrics`.
     ///
-    /// It doesn't wait for Postgres, Valkey or OpenFGA: each is connected on first use, and `/health` reports the
+    /// It doesn't wait for Postgres, Redis or OpenFGA: each is connected on first use, and `/health` reports the
     /// service unready until all three answer. Call it inside the Tokio runtime, which the lazy connections use.
     ///
     /// # Errors
@@ -67,8 +67,8 @@ impl AppState {
         let pool = database::pool(&config.database)?;
         let openfga = OpenFgaAuthorizationService::new(&config.openfga)?;
         let authorization = Arc::new(openfga.clone());
-        // Connects on first use, so the service starts while Valkey is down.
-        let valkey = ConnectionManager::new_lazy_with_config(
+        // Connects on first use, so the service starts while Redis is down.
+        let redis = ConnectionManager::new_lazy_with_config(
             redis::Client::open(config.redis.url())?,
             ConnectionManagerConfig::default(),
         )?;
@@ -79,8 +79,8 @@ impl AppState {
                 TodoService::new(pool.clone(), authorization.clone()),
             ),
             todos: TodosHandler::new(TodoService::new(pool.clone(), authorization)),
-            authenticator: Authenticator::new(&config.authentication, SessionStore::new(valkey.clone()), provider),
-            monitoring: Monitoring::new(metrics, pool, valkey, openfga),
+            authenticator: Authenticator::new(&config.authentication, SessionStore::new(redis.clone()), provider),
+            monitoring: Monitoring::new(metrics, pool, redis, openfga),
             cors: config.cors.clone(),
             max_body_bytes: config.server.max_body_bytes,
         })

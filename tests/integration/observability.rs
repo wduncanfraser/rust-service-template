@@ -30,7 +30,7 @@ async fn health_reports_its_dependencies(cx: TestContext) {
         response.body,
         json!({"status": "up", "details": {
             "postgres": {"status": "up"},
-            "valkey": {"status": "up"},
+            "redis": {"status": "up"},
             "openfga": {"status": "up"},
         }})
     );
@@ -52,12 +52,12 @@ async fn starts_while_dependencies_are_down(cx: TestContext) {
     })
     .expect("config");
     let state = AppState::new(&config, Metrics::prometheus_only())
-        .expect("startup doesn't wait for Postgres, Valkey or OpenFGA");
+        .expect("startup doesn't wait for Postgres, Redis or OpenFGA");
     let mut client = cx.anonymous();
     client.app = app::router(state);
     let response = client.get("/health").await;
     assert_eq!(response.status, 503, "not ready until they answer: {response:?}");
-    for name in ["postgres", "valkey", "openfga"] {
+    for name in ["postgres", "redis", "openfga"] {
         assert_eq!(response.body["details"][name]["status"], "down", "{name}: {response:?}");
     }
 }
@@ -226,7 +226,7 @@ async fn requests_trace_their_dependencies(cx: TestContext) {
     );
     assert!(
         has(&|s| s.name == "GET" && attribute(s, "db.system.name").as_deref() == Some("redis")),
-        "Valkey"
+        "Redis"
     );
     assert!(
         in_trace

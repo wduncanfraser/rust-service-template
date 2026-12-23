@@ -1,4 +1,4 @@
-//! Authentication: Discord OAuth 2.0 login, server-side sessions in Valkey behind an HMAC-signed cookie, and
+//! Authentication: Discord OAuth 2.0 login, server-side sessions in Redis behind an HMAC-signed cookie, and
 //! the middleware that lets only signed-in requests through.
 
 mod discord;
