@@ -21,6 +21,8 @@ post:
   operationId: createTodoList
   tags:
   - TodoLists
+  parameters:
+  - $ref: ../components/parameters/IdempotencyKey.yaml
   requestBody:
     required: true
     description: The request body for creating a Todo list.

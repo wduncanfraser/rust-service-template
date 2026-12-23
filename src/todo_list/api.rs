@@ -15,7 +15,9 @@ use todo_api::{
     TodoListsApi, UpdateTodoInListResponse, UpdateTodoListResponse,
 };
 
+use crate::core::idempotency::Outcome;
 use crate::http::handler::{respond, user};
+use crate::http::idempotency;
 use crate::http::page::{page_request, pagination};
 use crate::http::problem::{Problem, parse_id, todo_list_not_found};
 use crate::todo;
@@ -51,15 +53,30 @@ impl TodoListsApi for TodoListsHandler {
         })
     }
 
-    async fn create_todo_list(&self, body: CreateTodoListRequest) -> CreateTodoListResponse {
+    async fn create_todo_list(
+        &self,
+        idempotency_key: Option<String>,
+        body: CreateTodoListRequest,
+    ) -> CreateTodoListResponse {
         respond!({
             let user = user()?;
             let input = TodoListForCreate {
                 name: body.name,
                 description: body.description.flatten(),
             };
-            let list = self.todo_lists.create(&user, input).await.map_err(problem)?;
-            Ok::<_, Problem>(CreateTodoListResponse::Created(contract(list)))
+            let idempotent = idempotency_key
+                .map(|key| idempotency::request(&user, key, encode))
+                .transpose()?;
+            let outcome = self
+                .todo_lists
+                .create(&user, input, idempotent.as_ref())
+                .await
+                .map_err(problem)?;
+            let body = match outcome {
+                Outcome::Created(list) => contract(list),
+                Outcome::Replayed(response) => idempotency::replayed(&response)?,
+            };
+            Ok::<_, Problem>(CreateTodoListResponse::Created(body))
         })
     }
 
@@ -106,8 +123,13 @@ impl TodoListsApi for TodoListsHandler {
         todo::api::list_in_list(&self.todos, &list_id, page_size, page, completed).await
     }
 
-    async fn create_todo_in_list(&self, list_id: String, body: CreateTodoRequest) -> CreateTodoInListResponse {
-        todo::api::create_in_list(&self.todos, &list_id, body).await
+    async fn create_todo_in_list(
+        &self,
+        list_id: String,
+        idempotency_key: Option<String>,
+        body: CreateTodoRequest,
+    ) -> CreateTodoInListResponse {
+        todo::api::create_in_list(&self.todos, &list_id, idempotency_key, body).await
     }
 
     async fn get_todo_in_list(&self, list_id: String, todo_id: String) -> GetTodoInListResponse {
@@ -133,8 +155,14 @@ fn problem(error: TodoListError) -> Problem {
         TodoListError::NotFound(id) => Problem::not_found(todo_list_not_found(&id)),
         TodoListError::Forbidden(forbidden) => Problem::forbidden(&forbidden),
         TodoListError::Invalid(errors) => Problem::validation_failed(&errors),
+        TodoListError::IdempotencyKeyReused => Problem::idempotency_key_reused(),
         TodoListError::Unexpected(error) => Problem::unexpected(&error),
     }
+}
+
+/// The body of a create's 201, as an idempotency key stores it.
+fn encode(list: &TodoList) -> serde_json::Result<String> {
+    serde_json::to_string(&contract(list.clone()))
 }
 
 fn contract(list: TodoList) -> TodoListResponse {

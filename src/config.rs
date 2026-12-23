@@ -12,6 +12,7 @@ pub struct Config {
     pub redis: Redis,
     pub openfga: OpenFga,
     pub jobs: Jobs,
+    pub idempotency: Idempotency,
     /// `LOG_LEVEL`: minimum log level (`trace`, `debug`, `info`, `warn` or `error`). Default `INFO`.
     pub log_level: String,
 }
@@ -42,6 +43,14 @@ pub struct Jobs {
     pub retention: Duration,
     /// `JOBS_POLL_INTERVAL`: how long an idle worker waits before looking for due jobs again. Default `1s`.
     pub poll_interval: Duration,
+}
+
+/// `Idempotency-Key` settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Idempotency {
+    /// `IDEMPOTENCY_TTL`: how long an `Idempotency-Key` is remembered; a retry after this creates again. Default
+    /// `24h`.
+    pub ttl: Duration,
 }
 
 /// Browser origins allowed to call the API.
@@ -273,6 +282,9 @@ impl Config {
                 retention: var(&lookup, "JOBS_RETENTION", "336h", positive_duration)?,
                 poll_interval: var(&lookup, "JOBS_POLL_INTERVAL", "1s", positive_duration)?,
             },
+            idempotency: Idempotency {
+                ttl: var(&lookup, "IDEMPOTENCY_TTL", "24h", positive_duration)?,
+            },
             log_level: string(&lookup, "LOG_LEVEL", "INFO"),
         })
     }
@@ -449,6 +461,17 @@ mod tests {
             let error = config(&[(name, value)]).expect_err(value);
             assert!(error.to_string().starts_with(&format!("invalid {name}")), "{error}");
         }
+    }
+
+    #[test]
+    fn idempotency_ttl_defaults_and_parses() {
+        assert_eq!(config(&[]).expect("defaults").idempotency.ttl, Duration::from_hours(24));
+        assert_eq!(
+            config(&[("IDEMPOTENCY_TTL", "90m")]).expect("valid").idempotency.ttl,
+            Duration::from_mins(90)
+        );
+        let error = config(&[("IDEMPOTENCY_TTL", "0s")]).expect_err("zero");
+        assert!(error.to_string().starts_with("invalid IDEMPOTENCY_TTL"), "{error}");
     }
 
     #[test]

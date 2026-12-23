@@ -25,6 +25,7 @@ pub const ITEM_NAME_MAX_LENGTH: usize = 255;
 pub enum Code {
     FieldRequired,
     GenericValidationError,
+    IdempotencyKeyReused,
     InvalidFormat,
     InvalidSize,
     RequestDeserializationError,
@@ -39,6 +40,7 @@ impl Code {
         match self {
             Self::FieldRequired => "FIELD_REQUIRED",
             Self::GenericValidationError => "GENERIC_VALIDATION_ERROR",
+            Self::IdempotencyKeyReused => "IDEMPOTENCY_KEY_REUSED",
             Self::InvalidFormat => "INVALID_FORMAT",
             Self::InvalidSize => "INVALID_SIZE",
             Self::RequestDeserializationError => "REQUEST_DESERIALIZATION_ERROR",

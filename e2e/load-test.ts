@@ -29,6 +29,7 @@ export default function() {
   // Create a todo list
   const createListResponse = todoClient.createTodoList(
       { name: "Load test list", description: "Created by k6" },
+      {},
       { tags: { name: "CreateTodoListURL" } }
   );
   check(createListResponse.response,
@@ -69,6 +70,7 @@ export default function() {
   const createTodoResponse = todoClient.createTodoInList(
       listId,
       { name: "Cook dinner" },
+      {},
       { tags: { name: "CreateTodoURL" } }
   );
   check(createTodoResponse.response,

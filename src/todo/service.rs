@@ -13,6 +13,7 @@ use crate::core::authorization::{
     Permission, Relation, Resource, ResourceType, Tuple,
 };
 use crate::core::database::begin_read_snapshot;
+use crate::core::idempotency::{self, Idempotency, IdempotencyError, Outcome};
 use crate::core::jobs;
 use crate::core::page::{Page, PageRequest};
 use crate::core::repository::RepositoryError;
@@ -32,8 +33,20 @@ pub enum TodoError {
     Forbidden(Forbidden),
     #[error(transparent)]
     Invalid(#[from] ValidationErrors),
+    /// The request's idempotency key was used before with a different request.
+    #[error("idempotency key already used for a different request")]
+    IdempotencyKeyReused,
     #[error(transparent)]
     Unexpected(#[from] Unexpected),
+}
+
+impl From<IdempotencyError> for TodoError {
+    fn from(error: IdempotencyError) -> Self {
+        match error {
+            IdempotencyError::KeyReused => Self::IdempotencyKeyReused,
+            IdempotencyError::Unexpected(error) => Self::Unexpected(error),
+        }
+    }
 }
 
 impl TodoError {
@@ -76,12 +89,17 @@ impl From<AuthorizationFailure> for TodoError {
 pub struct TodoService {
     pool: PgPool,
     authorization: Arc<dyn AuthorizationService>,
+    idempotency: Idempotency,
 }
 
 impl TodoService {
     #[must_use]
-    pub fn new(pool: PgPool, authorization: Arc<dyn AuthorizationService>) -> Self {
-        Self { pool, authorization }
+    pub fn new(pool: PgPool, authorization: Arc<dyn AuthorizationService>, idempotency: Idempotency) -> Self {
+        Self {
+            pool,
+            authorization,
+            idempotency,
+        }
     }
 
     /// A page of the todos in every list the user can read.
@@ -146,10 +164,19 @@ impl TodoService {
     /// Adds a todo to a list, with its `parent_list` tuple written in the same transaction, so a failed tuple
     /// write never leaves a todo nobody can reach. Requires `can_write` on the list.
     ///
+    /// With an `idempotent` request, a retry with its key replays the first response instead of creating again; the
+    /// key is stored in the same transaction ([`Idempotency::claim`]).
+    ///
     /// # Errors
     ///
-    /// `Invalid`, `ListNotFound`, `Forbidden` or `Unexpected`.
-    pub async fn create(&self, user_id: &str, list_id: Uuid, input: TodoForCreate) -> Result<Todo, TodoError> {
+    /// `Invalid`, `ListNotFound`, `Forbidden`, `IdempotencyKeyReused` or `Unexpected`.
+    pub async fn create(
+        &self,
+        user_id: &str,
+        list_id: Uuid,
+        input: TodoForCreate,
+        idempotent: Option<&idempotency::Request<Todo>>,
+    ) -> Result<Outcome<Todo>, TodoError> {
         input.validate()?;
         self.check(
             user_id,
@@ -159,14 +186,23 @@ impl TodoService {
         )
         .await?;
         let mut tx = self.pool.begin().await?;
+        if let Some(request) = idempotent
+            && let Some(replay) = self.idempotency.claim(&mut tx, &request.key).await?
+        {
+            tx.commit().await?;
+            return Ok(Outcome::Replayed(replay));
+        }
         let todo = repository::upsert(&mut tx, &input.into_save(list_id, user_id))
             .await
             .map_err(Unexpected::from)?;
         self.authorization
             .write_tuples(&[parent_link(todo.id, list_id)])
             .await?;
+        if let Some(request) = idempotent {
+            self.idempotency.complete(&mut tx, request, &todo).await?;
+        }
         tx.commit().await?;
-        Ok(todo)
+        Ok(Outcome::Created(todo))
     }
 
     /// Renames a todo and sets its completion. Requires `can_write`.

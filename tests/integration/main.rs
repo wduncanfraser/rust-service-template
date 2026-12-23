@@ -10,6 +10,7 @@
 
 mod authn_api;
 mod http_support;
+mod idempotency;
 mod jobs;
 mod observability;
 mod support;
@@ -29,6 +30,7 @@ use support::{Test, TestEnv};
 fn all_tests() -> Vec<Test> {
     [
         authn_api::tests(),
+        idempotency::tests(),
         jobs::tests(),
         observability::tests(),
         todo_api::tests(),

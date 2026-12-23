@@ -51,6 +51,8 @@ paths:
       operationId: createTodoList
       tags:
         - TodoLists
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         description: The request body for creating a Todo list.
@@ -174,6 +176,7 @@ paths:
         - TodoLists
       parameters:
         - $ref: '#/components/parameters/TodoListId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         description: The request body for creating a Todo.
@@ -309,6 +312,15 @@ components:
       schema:
         type: boolean
       description: Filter for todos to only list completed vs incomplete records.
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Makes the create safe to retry. The first request with a key creates the resource; a retry with the same key and the same body (byte for byte) gets the first response again and creates nothing. Reusing a key with a different body, or on another endpoint, is a 422 with the `IDEMPOTENCY_KEY_REUSED` code. Keys are scoped to the user and remembered for 24 hours by default. A request that fails isn't remembered, so it can be retried with the same key.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
     TodoListId:
       name: list-id
       in: path
@@ -357,6 +369,7 @@ components:
 
             - `FIELD_REQUIRED`: A required field or parameter is missing
             - `GENERIC_VALIDATION_ERROR`: The value is invalid for a reason no other validation code describes
+            - `IDEMPOTENCY_KEY_REUSED`: The `Idempotency-Key` was already used for a different request
             - `INVALID_FORMAT`: The value has the wrong type or could not be converted to the expected format
             - `INVALID_SIZE`: The length of the value is not within constraints
             - `REQUEST_DESERIALIZATION_ERROR`: The request body could not be parsed

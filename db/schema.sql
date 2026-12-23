@@ -71,6 +71,77 @@ SET default_tablespace = '';
 SET default_table_access_method = heap;
 
 --
+-- Name: idempotency_key; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.idempotency_key (
+    user_id text NOT NULL,
+    key text NOT NULL,
+    fingerprint text NOT NULL,
+    response_status integer,
+    response_body text,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+
+--
+-- Name: TABLE idempotency_key; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.idempotency_key IS 'Idempotency-Key values of creates that succeeded, with the response a retry replays.';
+
+
+--
+-- Name: COLUMN idempotency_key.user_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.idempotency_key.user_id IS 'The user who sent the key; keys are scoped to their user.';
+
+
+--
+-- Name: COLUMN idempotency_key.key; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.idempotency_key.key IS 'The Idempotency-Key header value, as sent.';
+
+
+--
+-- Name: COLUMN idempotency_key.fingerprint; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.idempotency_key.fingerprint IS 'The hex SHA-256 of the request''s method, path and body; a retry must match it.';
+
+
+--
+-- Name: COLUMN idempotency_key.response_status; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.idempotency_key.response_status IS 'The status of the response a retry replays; NULL only inside the creating transaction.';
+
+
+--
+-- Name: COLUMN idempotency_key.response_body; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.idempotency_key.response_body IS 'The body of the response a retry replays, byte for byte; NULL only inside the creating transaction.';
+
+
+--
+-- Name: COLUMN idempotency_key.created_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.idempotency_key.created_at IS 'The date / time that this record was created; the key expires a TTL after it.';
+
+
+--
+-- Name: COLUMN idempotency_key.updated_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.idempotency_key.updated_at IS 'The date / time that this record was last updated.';
+
+
+--
 -- Name: job; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -317,6 +388,14 @@ COMMENT ON COLUMN public.todo_list.updated_at IS 'The date / time that this reco
 
 
 --
+-- Name: idempotency_key idempotency_key_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.idempotency_key
+    ADD CONSTRAINT idempotency_key_pkey PRIMARY KEY (user_id, key);
+
+
+--
 -- Name: job job_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -357,6 +436,13 @@ ALTER TABLE ONLY public.todo
 
 
 --
+-- Name: idx_idempotency_key_created_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_idempotency_key_created_at ON public.idempotency_key USING btree (created_at);
+
+
+--
 -- Name: idx_job_due; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -382,6 +468,13 @@ CREATE INDEX idx_todo_list_created_by_user_id ON public.todo_list USING btree (c
 --
 
 CREATE INDEX idx_todo_todo_list_id ON public.todo USING btree (todo_list_id);
+
+
+--
+-- Name: idempotency_key trg_idempotency_key_modified; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_idempotency_key_modified BEFORE UPDATE ON public.idempotency_key FOR EACH ROW EXECUTE FUNCTION util.f_update_standard_modified_fields();
 
 
 --
@@ -431,4 +524,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260304000000'),
     ('20260426000000'),
     ('20260426000001'),
-    ('20261223000000');
+    ('20261223000000'),
+    ('20261224000000');

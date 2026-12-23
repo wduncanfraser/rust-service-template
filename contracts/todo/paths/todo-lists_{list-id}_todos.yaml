@@ -27,6 +27,7 @@ post:
   - TodoLists
   parameters:
   - $ref: ../components/parameters/todo-lists/TodoListId.yaml
+  - $ref: ../components/parameters/IdempotencyKey.yaml
   requestBody:
     required: true
     description: The request body for creating a Todo.
