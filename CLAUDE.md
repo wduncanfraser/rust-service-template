@@ -49,7 +49,7 @@ Cargo workspace:
 - **Root crate (`rust-service-template`):** `src/lib.rs` (library, so integration tests can build the app) and
   `src/main.rs` (binary: config, logging, serve, graceful shutdown).
   - `config.rs`: environment variables with defaults; `Config::from_lookup` for tests.
-  - `app.rs`: `AppState::connect` (startup wiring) and `router` (routes and middleware); API routes are nested
+  - `app.rs`: `AppState::new` (startup wiring) and `router` (routes and middleware); API routes are nested
     under `API_BASE_PATH` (`/api/v1`).
   - `http/`: `problem` (`Problem`, shared `types`/`messages`, `parse_id`), `handler` (`respond!`, `user()`),
     `middleware` (request id, access log, panic response), `contract` (rewrites the generated router's
@@ -111,8 +111,8 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
 - `Resource`, `Permission`, `Relation` and `Tuple` are enums: a new resource type or permission is a new variant, and
   the OpenFGA mapping (`openfga.rs`) must handle it. `parent_list` tuples put the child todo in the object and the
   list in the user (`todo:<id>#parent_list@todo_list:<id>`).
-- `OpenFgaAuthorizationService::connect` resolves the store (by `OPENFGA_STOREID`, else by unique name) and pins the
-  latest model at startup. The client is gRPC: compose publishes OpenFGA's gRPC port (8081).
+- `OpenFgaAuthorizationService` resolves the store (by `OPENFGA_STOREID`, else by unique name) and pins the latest
+  model on first use, retrying after a failure; `ping` backs the `openfga` health check. The client is gRPC: compose publishes OpenFGA's gRPC port (8081).
 
 ### HTTP edge
 

@@ -16,6 +16,8 @@ use sqlx::PgPool;
 use tokio::sync::Mutex;
 
 use super::Metrics;
+use crate::core::authorization::OpenFgaAuthorizationService;
+use crate::core::error::ErrorChain;
 
 /// How long each dependency check may take.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -28,6 +30,7 @@ pub struct Monitoring {
     metrics: Metrics,
     pool: PgPool,
     valkey: ConnectionManager,
+    openfga: OpenFgaAuthorizationService,
     last: Arc<Mutex<Option<(Instant, Health)>>>,
 }
 
@@ -41,12 +44,18 @@ impl Monitoring {
     /// Also registers the Postgres pool's gauges, `db.client.connection.count` (by
     /// `db.client.connection.state`, `idle` or `used`) and `db.client.connection.max`, observed at each collection.
     #[must_use]
-    pub fn new(metrics: Metrics, pool: PgPool, valkey: ConnectionManager) -> Self {
+    pub fn new(
+        metrics: Metrics,
+        pool: PgPool,
+        valkey: ConnectionManager,
+        openfga: OpenFgaAuthorizationService,
+    ) -> Self {
         observe_pool(metrics.meter(), &pool);
         Self {
             metrics,
             pool,
             valkey,
+            openfga,
             last: Arc::default(),
         }
     }
@@ -65,7 +74,7 @@ impl Monitoring {
         {
             return health.clone();
         }
-        let (postgres, valkey) = tokio::join!(
+        let (postgres, valkey, openfga) = tokio::join!(
             check("postgres", async {
                 sqlx::query("SELECT 1").execute(&self.pool).await.map(drop)
             }),
@@ -75,14 +84,19 @@ impl Monitoring {
                     .await
                     .map(drop)
             }),
+            check("openfga", self.openfga.ping()),
         );
         let health = Health {
-            status: if postgres.is_up() && valkey.is_up() {
+            status: if postgres.is_up() && valkey.is_up() && openfga.is_up() {
                 Status::Up
             } else {
                 Status::Down
             },
-            details: Details { postgres, valkey },
+            details: Details {
+                postgres,
+                valkey,
+                openfga,
+            },
         };
         *last = Some((Instant::now(), health.clone()));
         health
@@ -100,6 +114,7 @@ struct Health {
 struct Details {
     postgres: Check,
     valkey: Check,
+    openfga: Check,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -120,11 +135,11 @@ enum Status {
     Down,
 }
 
-async fn check<E: std::fmt::Display>(name: &str, ping: impl Future<Output = Result<(), E>>) -> Check {
+async fn check<E: std::error::Error + 'static>(name: &str, ping: impl Future<Output = Result<(), E>>) -> Check {
     let status = match tokio::time::timeout(CHECK_TIMEOUT, ping).await {
         Ok(Ok(())) => Status::Up,
         Ok(Err(error)) => {
-            tracing::warn!(check = name, error = %error, "health check failed");
+            tracing::warn!(check = name, error = %ErrorChain(&error), "health check failed");
             Status::Down
         }
         Err(_) => {
@@ -135,7 +150,7 @@ async fn check<E: std::fmt::Display>(name: &str, ping: impl Future<Output = Resu
     Check { status }
 }
 
-/// `GET /health`: 200 when Postgres and Valkey both answer, else 503.
+/// `GET /health`: 200 when Postgres, Valkey and OpenFGA all answer, else 503.
 ///
 /// `GET /metrics`: every metric, in Prometheus text format (404 if `prometheus` isn't a metrics exporter).
 pub fn routes(monitoring: Monitoring) -> Router {
