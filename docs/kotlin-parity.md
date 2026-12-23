@@ -46,8 +46,7 @@ marks a deliberate difference.
 
 | Behavior | Rust | Kotlin | Resolution |
 |---|---|---|---|
-| Schema violations (missing field, wrong type, empty `name`, `pageSize` out of range) | 400, as in Go: the generated router's 422 is rewritten | 400 for missing fields and paging, 422 for an empty `name` | Undecided |
-| A body that is valid JSON but not an object (`[]`) | item `INVALID_FORMAT` at pointer `""`, as in Go | item `REQUEST_DESERIALIZATION_ERROR` at pointer `""` | No: kotlinx.serialization's message doesn't tell a wrong root type from broken JSON, and Kotlin doesn't read the library's message beyond the failing path |
+| An empty `description` | item `GENERIC_VALIDATION_ERROR` (`Is invalid.`) | item `INVALID_SIZE`, as in Go | Until openapi-to-rust reports the failing branch of a nullable field: it validates `nullable` as `anyOf: [string, null]` and reports only the `anyOf` ([openapi-to-rust#142](https://github.com/gpu-cli/openapi-to-rust/issues/142)) |
 
 Everything else at the HTTP edge matches Kotlin and Go: problem types, titles and details (not-found, forbidden,
 validation and server-error messages), `instance` as `urn:request:<X-Request-Id>`, malformed path ids as 404, paging

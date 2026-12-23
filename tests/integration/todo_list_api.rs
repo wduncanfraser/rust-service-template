@@ -14,7 +14,6 @@ pub fn tests() -> Vec<Test> {
     tests!(
         creates_a_list,
         schema_violations_are_400,
-        service_validation_is_422,
         no_or_forged_session_is_401,
         lists_are_paged,
         paging_bounds_are_400,
@@ -88,6 +87,16 @@ async fn schema_violations_are_400(cx: TestContext) {
         (json!({"name": 5}), body_error("/name", "INVALID_FORMAT", invalid)),
         (json!({"name": null}), body_error("/name", "INVALID_FORMAT", invalid)),
         (json!([]), body_error("", "INVALID_FORMAT", invalid)),
+        (
+            json!({"name": "x".repeat(256)}),
+            body_error("/name", "INVALID_SIZE", "Does not meet the length constraint."),
+        ),
+        // The generator validates a nullable string as `anyOf: [string, null]` and reports only the `anyOf`, so an
+        // empty description is a generic violation rather than a length one (openapi-to-rust#142).
+        (
+            json!({"name": "ok", "description": ""}),
+            body_error("/description", "GENERIC_VALIDATION_ERROR", "Is invalid."),
+        ),
     ] {
         assert_violation(&client.post(LISTS, body).await, &item);
     }
@@ -98,28 +107,6 @@ async fn schema_violations_are_400(cx: TestContext) {
         .expect("request");
     let unparsable = body_error("", "REQUEST_DESERIALIZATION_ERROR", "Could not be parsed as JSON.");
     assert_violation(&client.request(request).await, &unparsable);
-}
-
-async fn service_validation_is_422(cx: TestContext) {
-    let client = cx.signed_in(&user()).await;
-    let long = client.post(LISTS, json!({"name": "x".repeat(256)})).await;
-    long.assert_problem(422, "unprocessable-entity");
-    assert_eq!(long.body["detail"], "Request validation failed");
-    assert_eq!(
-        long.body["errors"],
-        json!([body_error("/name", "INVALID_SIZE", "Must have at most 255 characters.")])
-    );
-
-    let blank = client.post(LISTS, json!({"name": "ok", "description": ""})).await;
-    blank.assert_problem(422, "unprocessable-entity");
-    assert_eq!(
-        blank.body["errors"],
-        json!([body_error(
-            "/description",
-            "INVALID_SIZE",
-            "Must have at least 1 character."
-        )])
-    );
 }
 
 async fn no_or_forged_session_is_401(cx: TestContext) {
@@ -321,7 +308,10 @@ async fn request_bodies_are_capped(cx: TestContext) {
     let response = client
         .request(post(Body::from(at_limit.clone()), Some(at_limit.len())))
         .await;
-    assert_eq!(response.status, 422, "{response:?}");
+    assert_violation(
+        &response,
+        &body_error("/name", "INVALID_SIZE", "Does not meet the length constraint."),
+    );
 }
 
 async fn wrong_methods_are_problem_405(cx: TestContext) {
