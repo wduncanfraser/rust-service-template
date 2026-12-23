@@ -36,7 +36,8 @@ pub const MAX_BODY_BYTES_CEILING: usize = 64 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cors {
     /// `CORS_ALLOWEDHOSTS`: comma-separated `host[:port]` values; both the `http` and `https` origin of each is
-    /// allowed. Default `localhost:5173`.
+    /// allowed, with credentials (the session cookie). A wildcard is refused. Unset by default: no origin is
+    /// allowed, which is what a service no browser calls wants.
     pub allowed_hosts: Vec<String>,
 }
 
@@ -57,9 +58,9 @@ pub struct OAuth {
     /// `AUTHENTICATION_OAUTH_CALLBACKURL`: where Discord sends the browser back to. Session cookies are marked
     /// `Secure` when it is `https`. Default `http://localhost:8080/callback`.
     pub callback_url: String,
-    /// `AUTHENTICATION_OAUTH_CLIENTID`. Unset by default.
+    /// `AUTHENTICATION_OAUTH_CLIENTID`. Required: the service won't start without it.
     pub client_id: String,
-    /// `AUTHENTICATION_OAUTH_CLIENTSECRET`. Unset by default.
+    /// `AUTHENTICATION_OAUTH_CLIENTSECRET`. Required.
     pub client_secret: Secret,
     /// `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL`: where the browser goes after signing in. Default
     /// `http://localhost:5173`.
@@ -199,12 +200,19 @@ impl Config {
                 })?,
             },
             cors: Cors {
-                allowed_hosts: string(&lookup, "CORS_ALLOWEDHOSTS", "localhost:5173")
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|host| !host.is_empty())
-                    .map(str::to_owned)
-                    .collect(),
+                allowed_hosts: var(&lookup, "CORS_ALLOWEDHOSTS", "", |v| {
+                    let hosts: Vec<String> = v
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|host| !host.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                    if hosts.iter().any(|host| host.contains('*')) {
+                        Err("must name each host, not a wildcard".to_owned())
+                    } else {
+                        Ok(hosts)
+                    }
+                })?,
             },
             authentication: Authentication {
                 session_cookie_name: string(&lookup, "AUTHENTICATION_SESSIONCOOKIENAME", "example-cookie-id"),
@@ -220,8 +228,9 @@ impl Config {
                         "AUTHENTICATION_OAUTH_CALLBACKURL",
                         "http://localhost:8080/callback",
                     ),
-                    client_id: string(&lookup, "AUTHENTICATION_OAUTH_CLIENTID", ""),
-                    client_secret: Secret(string(&lookup, "AUTHENTICATION_OAUTH_CLIENTSECRET", "")),
+                    client_id: var(&lookup, "AUTHENTICATION_OAUTH_CLIENTID", "", required)?,
+                    client_secret: secret_var(&lookup, "AUTHENTICATION_OAUTH_CLIENTSECRET", "", required)
+                        .map(Secret)?,
                     post_login_redirect_url: string(
                         &lookup,
                         "AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL",
@@ -276,6 +285,15 @@ fn var<T>(
     })
 }
 
+/// A value that must be set and not empty.
+fn required(value: &str) -> Result<String, String> {
+    if value.is_empty() {
+        Err("must be set".to_owned())
+    } else {
+        Ok(value.to_owned())
+    }
+}
+
 /// [`var`] for a secret: an error leaves the value out.
 fn secret_var<T>(
     lookup: &impl Fn(&str) -> Option<String>,
@@ -291,8 +309,17 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    /// The config from `vars`, on top of the required OAuth credentials.
     fn config(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
-        let vars: HashMap<String, String> = vars.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+        let required = [
+            ("AUTHENTICATION_OAUTH_CLIENTID", "client"),
+            ("AUTHENTICATION_OAUTH_CLIENTSECRET", "secret"),
+        ];
+        let vars: HashMap<String, String> = required
+            .iter()
+            .chain(vars)
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
         Config::from_lookup(|name| vars.get(name).cloned())
     }
 
@@ -309,7 +336,10 @@ mod tests {
         assert_eq!(config.openfga.api_url, "http://localhost:8081");
         assert_eq!(config.openfga.store_name, "todo");
         assert_eq!(config.openfga.store_id, None);
-        assert_eq!(config.cors.allowed_hosts, ["localhost:5173"]);
+        assert!(
+            config.cors.allowed_hosts.is_empty(),
+            "no cross-origin browser access unless configured"
+        );
         assert_eq!(config.authentication.session_cookie_name, "example-cookie-id");
         assert_eq!(config.authentication.session_signing_key.expose().len(), 14);
         assert_eq!(config.redis.url(), "redis://:valkey@localhost:6379");
@@ -369,6 +399,27 @@ mod tests {
     fn allowed_hosts_are_split_and_trimmed() {
         let config = config(&[("CORS_ALLOWEDHOSTS", "a.example, b.example:8443,")]).expect("valid");
         assert_eq!(config.cors.allowed_hosts, ["a.example", "b.example:8443"]);
+    }
+
+    #[test]
+    fn wildcard_hosts_are_refused() {
+        for value in ["*", "localhost:5173, *.example.com"] {
+            let error = config(&[("CORS_ALLOWEDHOSTS", value)]).expect_err(value);
+            assert!(error.to_string().starts_with("invalid CORS_ALLOWEDHOSTS"), "{error}");
+        }
+    }
+
+    #[test]
+    fn oauth_credentials_are_required() {
+        for name in ["AUTHENTICATION_OAUTH_CLIENTID", "AUTHENTICATION_OAUTH_CLIENTSECRET"] {
+            let error = config(&[(name, "")]).expect_err(name);
+            assert!(error.to_string().starts_with(&format!("invalid {name}")), "{error}");
+        }
+        let error = config(&[("AUTHENTICATION_OAUTH_CLIENTSECRET", "")]).expect_err("unset");
+        assert!(
+            !error.to_string().contains("\"\""),
+            "a secret's value stays out: {error}"
+        );
     }
 
     #[test]

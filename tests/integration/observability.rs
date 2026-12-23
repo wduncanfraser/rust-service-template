@@ -4,6 +4,8 @@ use axum::body::Body;
 use axum::http::Request;
 use opentelemetry::trace::{SpanKind, TraceId, TracerProvider as _};
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
+use rust_service_template::config::{Config, Database};
+use rust_service_template::core::database;
 use rust_service_template::telemetry::{self, Metrics, SpanMetricsLayer};
 use serde_json::json;
 use tracing_subscriber::Layer as _;
@@ -14,6 +16,7 @@ use crate::support::{Test, TestContext, tests, user};
 pub fn tests() -> Vec<Test> {
     tests!(
         health_reports_postgres_and_valkey,
+        starts_while_postgres_is_down,
         metrics_cover_http_database_and_pool,
         requests_trace_their_dependencies,
         incoming_trace_context_is_continued,
@@ -27,6 +30,28 @@ async fn health_reports_postgres_and_valkey(cx: TestContext) {
         response.body,
         json!({"status": "up", "details": {"postgres": {"status": "up"}, "valkey": {"status": "up"}}})
     );
+}
+
+async fn starts_while_postgres_is_down(cx: TestContext) {
+    // Nothing listens on port 1. The pool is created anyway: connections open on first use.
+    let down = database::pool(&Database {
+        url: "postgres://127.0.0.1:1/todo?connect_timeout=1".to_owned(),
+        ..Config::from_lookup(|name| {
+            matches!(
+                name,
+                "AUTHENTICATION_OAUTH_CLIENTID" | "AUTHENTICATION_OAUTH_CLIENTSECRET"
+            )
+            .then(|| "x".to_owned())
+        })
+        .expect("config")
+        .database
+    })
+    .expect("startup doesn't wait for Postgres");
+    let mut client = cx.anonymous();
+    client.app = cx.app_with(Metrics::prometheus_only(), down);
+    let response = client.get("/health").await;
+    assert_eq!(response.status, 503, "not ready until Postgres answers: {response:?}");
+    assert_eq!(response.body["details"]["postgres"]["status"], "down", "{response:?}");
 }
 
 async fn metrics_cover_http_database_and_pool(cx: TestContext) {

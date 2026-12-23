@@ -70,12 +70,18 @@ impl TestContext {
 
     /// [`Self::app`], recording metrics with `metrics`.
     pub fn app_with_metrics(&self, metrics: Metrics) -> axum::Router {
+        self.app_with(metrics, self.pool.clone())
+    }
+
+    /// [`Self::app`], recording metrics with `metrics` and checking `health_pool` for `/health`.
+    pub fn app_with(&self, metrics: Metrics, health_pool: PgPool) -> axum::Router {
         let vars = [
             ("AUTHENTICATION_SESSIONCOOKIENAME", crate::http_support::COOKIE_NAME),
             ("AUTHENTICATION_SESSIONSIGNINGKEY", crate::http_support::SIGNING_KEY),
             ("AUTHENTICATION_OAUTH_CLIENTID", "test-client"),
             ("AUTHENTICATION_OAUTH_CLIENTSECRET", "test-secret"),
             ("AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL", "http://localhost:5173/"),
+            ("CORS_ALLOWEDHOSTS", "localhost:5173"),
         ];
         let config = Config::from_lookup(|name| {
             vars.iter()
@@ -89,7 +95,7 @@ impl TestContext {
             todo_lists: TodoListsHandler::new(self.todo_lists(), self.todos()),
             todos: TodosHandler::new(self.todos()),
             authenticator: Authenticator::new(&config.authentication, self.sessions(), provider),
-            monitoring: Monitoring::new(metrics, self.pool.clone(), self.valkey.clone()),
+            monitoring: Monitoring::new(metrics, health_pool, self.valkey.clone()),
             cors: config.cors,
             max_body_bytes: config.server.max_body_bytes,
         })
