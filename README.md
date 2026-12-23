@@ -64,10 +64,10 @@ Environment variables; unset ones take the defaults.
 | `OPENFGA_STORENAME` | `todo` | The store to use when `OPENFGA_STOREID` is unset |
 | `OPENFGA_STOREID` | unset | The store to use; set it in any shared environment |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | `localhost` / `6379` / `valkey` | Valkey, for sessions (password never logged) |
-| `CORS_ALLOWEDHOSTS` | `localhost:5173` | Comma-separated hosts whose `http` and `https` origins may call the API |
+| `CORS_ALLOWEDHOSTS` | unset | Comma-separated hosts whose `http` and `https` origins may call the API, with credentials. A wildcard is refused at startup |
 | `AUTHENTICATION_SESSIONCOOKIENAME` | `example-cookie-id` | The session cookie's name |
 | `AUTHENTICATION_SESSIONSIGNINGKEY` | a development key | Hex key that signs session cookies; set your own anywhere shared (never logged) |
-| `AUTHENTICATION_OAUTH_CLIENTID` / `_CLIENTSECRET` | empty | The Discord application's credentials |
+| `AUTHENTICATION_OAUTH_CLIENTID` / `_CLIENTSECRET` | required | The Discord application's credentials; the service won't start without them |
 | `AUTHENTICATION_OAUTH_CALLBACKURL` | `http://localhost:8080/callback` | Where Discord sends the browser back; `https` makes cookies `Secure` |
 | `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL` | `http://localhost:5173` | Where the browser goes after signing in |
 | `LOG_LEVEL` | `INFO` | Minimum log level, or a `tracing` filter such as `info,tower_http=debug` |
@@ -75,6 +75,13 @@ Environment variables; unset ones take the defaults.
 | `OTEL_METRICS_EXPORTER` | `prometheus` | Comma-separated: `prometheus` (serve `/metrics`), `otlp` (push), `none` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `_PROTOCOL` | `http://localhost:4318` / `http/protobuf` | The OTLP collector, and `http/protobuf` or `grpc` (port 4317) |
 | `OTEL_SERVICE_NAME` | `rust-service-template` | The service name on exported spans and metrics |
+
+**Browser and service callers.** `CORS_ALLOWEDHOSTS` only decides which browser origins may read the API's responses; it
+isn't access control, authentication is. Requests from other origins are still served, without CORS headers, and tools
+and other services don't send `Origin` at all. Leave it unset for a service no browser calls; `.env.example` and
+`compose.yaml` set the Vite dev server's origin. The session is a cookie from the Discord sign-in, which suits a web
+client: a service called by other services would authenticate them another way, such as bearer tokens or mTLS, which the
+template doesn't include.
 
 ## Running Locally
 
@@ -255,7 +262,8 @@ within a day of expiry refreshes the tokens and re-issues the cookie. Handlers r
 - **Health.** `/health` pings Postgres and Valkey (2 s timeout each): 200 with
   `{"status":"up","details":{"postgres":{"status":"up"},"valkey":{"status":"up"}}}`, or 503 with the failing check
   `down`. Results are reused for a second, so a burst of probes can't hammer the dependencies. Failures are logged,
-  never returned.
+  never returned. The service starts while Postgres is down: connections open on first use, and `/health` reports
+  unready until Postgres answers.
 
 **Span export is off by default.** The template ships no tracing backend; choosing one belongs to whatever deploys the
 service. Spans and trace ids exist either way (they're in the logs), but go nowhere until you opt in:

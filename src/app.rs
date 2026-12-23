@@ -119,12 +119,45 @@ fn cors(config: &config::Cors) -> CorsLayer {
         .flat_map(|host| [format!("http://{host}"), format!("https://{host}")])
         .filter_map(|origin| HeaderValue::from_str(&origin).ok())
         .collect();
+    // Credentials: the session is a cookie, so a cross-origin call can't authenticate without them. A request from
+    // any other origin is still served, without CORS headers: the browser enforces CORS, and a non-browser client
+    // that sends Origin isn't refused.
     CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
+        .allow_credentials(true)
         .allow_methods([Method::GET, Method::HEAD, Method::POST, Method::PUT, Method::DELETE])
         .allow_headers([
             header::CONTENT_TYPE,
             header::AUTHORIZATION,
             HeaderName::from_static("x-request-id"),
         ])
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::Router;
+    use axum::body::Body;
+    use axum::http::Request;
+    use axum::routing::get;
+    use tower::ServiceExt as _;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn with_no_hosts_configured_no_origin_gets_cors_headers() {
+        let app = Router::new()
+            .route("/", get(|| async { "ok" }))
+            .layer(cors(&config::Cors {
+                allowed_hosts: Vec::new(),
+            }));
+        let request = Request::get("/")
+            .header(header::ORIGIN, "http://localhost:5173")
+            .body(Body::empty())
+            .expect("request");
+        let response = app.oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        // tower-http sends Access-Control-Allow-Credentials on every response; without an allowed origin the browser
+        // ignores it.
+        assert!(!response.headers().contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
 }
