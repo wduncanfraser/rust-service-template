@@ -58,17 +58,46 @@ async fn creates_a_list(cx: TestContext) {
     assert!(without.get("description").is_none(), "{without}");
 }
 
+/// Asserts a contract-violation 400 with exactly one error item, `item`.
+fn assert_violation(response: &crate::http_support::TestResponse, item: &Value) {
+    response.assert_problem(400, "bad-request");
+    assert_eq!(
+        response.body["detail"],
+        "The request doesn't match the API specification"
+    );
+    assert_eq!(response.body["errors"], json!([item]), "{response:?}");
+}
+
+fn body_error(pointer: &str, code: &str, detail: &str) -> Value {
+    json!({"pointer": pointer, "code": code, "detail": detail})
+}
+
+fn parameter_error(parameter: &str, code: &str, detail: &str) -> Value {
+    json!({"parameter": parameter, "code": code, "detail": detail})
+}
+
 async fn schema_violations_are_400(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
-    let empty = client.post(LISTS, json!({"name": ""})).await;
-    empty.assert_problem(400, "bad-request");
-    assert!(empty.body["errors"]["name"].is_array(), "{empty:?}");
+    let invalid = "Has an invalid type or format.";
+    for (body, item) in [
+        (
+            json!({"name": ""}),
+            body_error("/name", "INVALID_SIZE", "Does not meet the length constraint."),
+        ),
+        (json!({}), body_error("/name", "FIELD_REQUIRED", "Is required.")),
+        (json!({"name": 5}), body_error("/name", "INVALID_FORMAT", invalid)),
+        (json!({"name": null}), body_error("/name", "INVALID_FORMAT", invalid)),
+        (json!([]), body_error("", "INVALID_FORMAT", invalid)),
+    ] {
+        assert_violation(&client.post(LISTS, body).await, &item);
+    }
 
-    client.post(LISTS, json!({})).await.assert_problem(400, "bad-request");
-    client
-        .post(LISTS, json!({"name": 5}))
-        .await
-        .assert_problem(400, "bad-request");
+    let request = Request::post(LISTS)
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"name":"#))
+        .expect("request");
+    let unparsable = body_error("", "REQUEST_DESERIALIZATION_ERROR", "Could not be parsed as JSON.");
+    assert_violation(&client.request(request).await, &unparsable);
 }
 
 async fn service_validation_is_422(cx: TestContext) {
@@ -76,11 +105,21 @@ async fn service_validation_is_422(cx: TestContext) {
     let long = client.post(LISTS, json!({"name": "x".repeat(256)})).await;
     long.assert_problem(422, "unprocessable-entity");
     assert_eq!(long.body["detail"], "Request validation failed");
-    assert!(long.body["errors"]["name"].is_array(), "{long:?}");
+    assert_eq!(
+        long.body["errors"],
+        json!([body_error("/name", "INVALID_SIZE", "Must have at most 255 characters.")])
+    );
 
     let blank = client.post(LISTS, json!({"name": "ok", "description": ""})).await;
     blank.assert_problem(422, "unprocessable-entity");
-    assert!(blank.body["errors"]["description"].is_array(), "{blank:?}");
+    assert_eq!(
+        blank.body["errors"],
+        json!([body_error(
+            "/description",
+            "INVALID_SIZE",
+            "Must have at least 1 character."
+        )])
+    );
 }
 
 async fn no_or_forged_session_is_401(cx: TestContext) {
@@ -112,12 +151,19 @@ async fn lists_are_paged(cx: TestContext) {
 
 async fn paging_bounds_are_400(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
-    for query in ["pageSize=0", "pageSize=101", "page=0", "page=abc"] {
-        client
-            .get(&format!("{LISTS}?{query}"))
-            .await
-            .assert_problem(400, "bad-request");
+    let (small, large) = ("Is below the minimum.", "Is above the maximum.");
+    for (query, item) in [
+        ("pageSize=0", parameter_error("pageSize", "VALUE_TOO_SMALL", small)),
+        ("pageSize=101", parameter_error("pageSize", "VALUE_TOO_LARGE", large)),
+        ("page=0", parameter_error("page", "VALUE_TOO_SMALL", small)),
+    ] {
+        assert_violation(&client.get(&format!("{LISTS}?{query}")).await, &item);
     }
+    // The generated router parses the query string as a whole, so it can't name the parameter.
+    assert_violation(
+        &client.get(&format!("{LISTS}?page=abc")).await,
+        &json!({"code": "INVALID_FORMAT", "detail": "Has an invalid type or format."}),
+    );
 }
 
 async fn unknown_and_malformed_ids_are_404(cx: TestContext) {

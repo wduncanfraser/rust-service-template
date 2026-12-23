@@ -131,8 +131,8 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
   `Forbidden` → 403, `Invalid` → 422 with `errors`, `Unexpected` → 500 (`Problem::unexpected` logs the error chain).
   A malformed path id is a 404 (`parse_id`), not a 400.
 - The generated router's rejections (types under `https://openapi-to-rust.dev/problems/`) are rewritten to
-  `bad-request` problems with `errors` keyed by field; its 422 for schema violations becomes 400, keeping 422 for
-  service rules.
+  `bad-request` problems whose `errors` are the contract's error items (`http::problem::ErrorItem`, with the
+  service's own `Code` and detail); its 422 for schema violations becomes 400, keeping 422 for service rules.
 - Session layout in Valkey (`session:<id>`, sorted set `user:<user-id>:sessions` scored by expiry ms) and the cookie
   format (`<id>/<hex HMAC-SHA256(id)>`) are shared with the sibling templates: don't change them casually.
 - Discord endpoints are `DiscordEndpoints` so tests can point them at a stand-in.

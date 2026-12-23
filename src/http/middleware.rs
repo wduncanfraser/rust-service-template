@@ -10,7 +10,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 
-use crate::http::problem::{Problem, messages};
+use crate::core::validation::Code;
+use crate::http::problem::{Problem, Source};
 
 /// Carries the request id in both directions.
 pub const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
@@ -80,7 +81,7 @@ pub async fn limit_body(State(max_bytes): State<usize>, request: Request, next: 
                 .await
         }
         Err(error) if error.is::<LengthLimitError>() => Problem::body_too_large().into_response(),
-        Err(_) => Problem::bad_request(messages::MALFORMED_REQUEST).into_response(),
+        Err(_) => Problem::violation(Source::Pointer(String::new()), Code::RequestDeserializationError).into_response(),
     }
 }
 
