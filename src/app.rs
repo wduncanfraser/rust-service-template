@@ -9,6 +9,8 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use std::sync::Arc;
 
+use redis::aio::{ConnectionManager, ConnectionManagerConfig};
+
 use crate::authn::{Authenticator, DiscordEndpoints, DiscordProvider, SessionStore, require_session};
 use crate::config::{self, Config};
 use crate::core::authorization::{OpenFgaAuthorizationService, OpenFgaSetupError};
@@ -44,27 +46,32 @@ pub struct AppState {
 pub enum StartupError {
     #[error("database configuration is invalid")]
     Database(#[from] sqlx::Error),
-    #[error("can't set up OpenFGA")]
+    #[error("OpenFGA configuration is invalid")]
     Authorization(#[from] OpenFgaSetupError),
-    #[error("can't connect to Valkey")]
+    #[error("Valkey configuration is invalid")]
     Valkey(#[from] redis::RedisError),
     #[error("can't build the OAuth HTTP client")]
     OAuth(#[from] reqwest::Error),
 }
 
 impl AppState {
-    /// Connects to the dependencies and builds the services. Instruments are created from `metrics`.
+    /// Builds the services. Instruments are created from `metrics`.
+    ///
+    /// It doesn't wait for Postgres, Valkey or OpenFGA: each is connected on first use, and `/health` reports the
+    /// service unready until all three answer. Call it inside the Tokio runtime, which the lazy connections use.
     ///
     /// # Errors
     ///
-    /// Fails if OpenFGA or Valkey can't be reached or a setting is invalid. Database connections open on first
-    /// use.
-    pub async fn connect(config: &Config, metrics: Metrics) -> Result<Self, StartupError> {
+    /// Fails if a setting is invalid.
+    pub fn new(config: &Config, metrics: Metrics) -> Result<Self, StartupError> {
         let pool = database::pool(&config.database)?;
-        let authorization = Arc::new(OpenFgaAuthorizationService::connect(&config.openfga).await?);
-        let valkey = redis::Client::open(config.redis.url())?
-            .get_connection_manager()
-            .await?;
+        let openfga = OpenFgaAuthorizationService::new(&config.openfga)?;
+        let authorization = Arc::new(openfga.clone());
+        // Connects on first use, so the service starts while Valkey is down.
+        let valkey = ConnectionManager::new_lazy_with_config(
+            redis::Client::open(config.redis.url())?,
+            ConnectionManagerConfig::default(),
+        )?;
         let provider = DiscordProvider::new(&config.authentication.oauth, DiscordEndpoints::default())?;
         Ok(Self {
             todo_lists: TodoListsHandler::new(
@@ -73,7 +80,7 @@ impl AppState {
             ),
             todos: TodosHandler::new(TodoService::new(pool.clone(), authorization)),
             authenticator: Authenticator::new(&config.authentication, SessionStore::new(valkey.clone()), provider),
-            monitoring: Monitoring::new(metrics, pool, valkey),
+            monitoring: Monitoring::new(metrics, pool, valkey, openfga),
             cors: config.cors.clone(),
             max_body_bytes: config.server.max_body_bytes,
         })

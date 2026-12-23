@@ -54,6 +54,7 @@ pub struct TestContext {
     /// Connects to the test's own database as the application role, `todo`.
     pub pool: PgPool,
     pub authorization: Arc<dyn AuthorizationService>,
+    openfga: OpenFgaAuthorizationService,
     valkey: ConnectionManager,
     discord: DiscordEndpoints,
 }
@@ -95,7 +96,7 @@ impl TestContext {
             todo_lists: TodoListsHandler::new(self.todo_lists(), self.todos()),
             todos: TodosHandler::new(self.todos()),
             authenticator: Authenticator::new(&config.authentication, self.sessions(), provider),
-            monitoring: Monitoring::new(metrics, health_pool, self.valkey.clone()),
+            monitoring: Monitoring::new(metrics, health_pool, self.valkey.clone(), self.openfga.clone()),
             cors: config.cors,
             max_body_bytes: config.server.max_body_bytes,
         })
@@ -133,14 +134,14 @@ pub fn user() -> String {
 /// The containers shared by every test.
 pub struct TestEnv {
     postgres: ContainerAsync<Postgres>,
-    openfga: ContainerAsync<GenericImage>,
+    openfga_container: ContainerAsync<GenericImage>,
     valkey_container: ContainerAsync<GenericImage>,
     valkey: ConnectionManager,
     discord: DiscordEndpoints,
     admin: PgPool,
     host: String,
     port: u16,
-    authorization: Arc<dyn AuthorizationService>,
+    openfga: OpenFgaAuthorizationService,
     /// Serializes `CREATE DATABASE ... TEMPLATE`, which fails if the template is being copied
     /// concurrently.
     clone_lock: Mutex<()>,
@@ -152,7 +153,7 @@ impl TestEnv {
     /// for Discord's OAuth endpoints.
     pub async fn start() -> Self {
         let network = format!("rst-it-{}", Uuid::new_v4().simple());
-        let ((postgres, admin, host, port), (openfga, authorization), (valkey_container, valkey), discord) = tokio::join!(
+        let ((postgres, admin, host, port), (openfga_container, openfga), (valkey_container, valkey), discord) = tokio::join!(
             start_postgres(&network),
             start_openfga(&network),
             start_valkey(),
@@ -160,14 +161,14 @@ impl TestEnv {
         );
         Self {
             postgres,
-            openfga,
+            openfga_container,
             valkey_container,
             valkey,
             discord,
             admin,
             host,
             port,
-            authorization,
+            openfga,
             clone_lock: Mutex::new(()),
         }
     }
@@ -190,7 +191,8 @@ impl TestEnv {
             .expect("connect as todo");
         TestContext {
             pool,
-            authorization: self.authorization.clone(),
+            authorization: Arc::new(self.openfga.clone()),
+            openfga: self.openfga.clone(),
             valkey: self.valkey.clone(),
             discord: self.discord.clone(),
         }
@@ -200,7 +202,7 @@ impl TestEnv {
     pub async fn stop(self) {
         self.admin.close().await;
         self.postgres.rm().await.expect("remove Postgres");
-        self.openfga.rm().await.expect("remove OpenFGA");
+        self.openfga_container.rm().await.expect("remove OpenFGA");
         self.valkey_container.rm().await.expect("remove Valkey");
     }
 }
@@ -259,7 +261,7 @@ async fn start_postgres(network: &str) -> (ContainerAsync<Postgres>, PgPool, Str
     (postgres, admin, host, port)
 }
 
-async fn start_openfga(network: &str) -> (ContainerAsync<GenericImage>, Arc<dyn AuthorizationService>) {
+async fn start_openfga(network: &str) -> (ContainerAsync<GenericImage>, OpenFgaAuthorizationService) {
     let name = format!("{network}-openfga");
     let (image, tag) = split(OPENFGA_IMAGE);
     // In-memory storage: the store lives as long as the container.
@@ -291,14 +293,13 @@ async fn start_openfga(network: &str) -> (ContainerAsync<GenericImage>, Arc<dyn 
 
     let host = openfga.get_host().await.expect("OpenFGA host");
     let port = openfga.get_host_port_ipv4(8081.tcp()).await.expect("OpenFGA gRPC port");
-    let authorization = OpenFgaAuthorizationService::connect(&config::OpenFga {
+    let authorization = OpenFgaAuthorizationService::new(&config::OpenFga {
         api_url: format!("http://{host}:{port}"),
         store_name: "todo".to_owned(),
         store_id: None,
     })
-    .await
-    .expect("connect to OpenFGA");
-    (openfga, Arc::new(authorization))
+    .expect("OpenFGA URL");
+    (openfga, authorization)
 }
 
 async fn start_valkey() -> (ContainerAsync<GenericImage>, ConnectionManager) {

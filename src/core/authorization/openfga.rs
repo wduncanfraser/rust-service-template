@@ -5,7 +5,10 @@ use openfga_client::client::{
     ConflictBehavior, OpenFgaClient, OpenFgaServiceClient, ReadAuthorizationModelsRequest, ReadRequestTupleKey,
     TupleKey, TupleKeyWithoutCondition, WriteOptions,
 };
-use openfga_client::tonic::transport::Channel;
+use std::sync::Arc;
+
+use openfga_client::tonic::transport::{Channel, Endpoint};
+use tokio::sync::OnceCell;
 use tracing::{Instrument as _, Span};
 use uuid::Uuid;
 
@@ -23,11 +26,11 @@ const READ_PAGE_SIZE: i32 = 100;
 /// Bounds a read of every tuple involving one resource (100 tuples a page).
 const MAX_READ_PAGES: u32 = 10_000;
 
-/// OpenFGA could not be reached or isn't provisioned.
+/// The OpenFGA URL is invalid, or the store and model couldn't be resolved.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenFgaSetupError {
-    #[error("connect to OpenFGA at {url}")]
-    Connect {
+    #[error("invalid OpenFGA URL {url:?}")]
+    InvalidUrl {
         url: String,
         #[source]
         source: openfga_client::tonic::transport::Error,
@@ -48,38 +51,79 @@ pub enum OpenFgaSetupError {
 
 /// [`AuthorizationService`] backed by an OpenFGA store.
 ///
-/// The store and its latest authorization model are resolved once, in [`Self::connect`], and pinned for
-/// every request. Provisioning a new model version takes effect at the next start.
+/// The store and its latest authorization model are resolved on first use rather than at startup, so the service
+/// starts while OpenFGA is down or not yet provisioned; `/health` reports it unready until they resolve (see
+/// [`Self::ping`]). A failed resolution fails that call and is retried by the next one. Once resolved they're
+/// pinned for every request: provisioning a new model version takes effect at the next start.
 #[derive(Debug, Clone)]
 pub struct OpenFgaAuthorizationService {
-    client: OpenFgaClient<Channel>,
+    service: OpenFgaServiceClient<Channel>,
+    store_name: String,
+    store_id: Option<String>,
+    client: Arc<OnceCell<OpenFgaClient<Channel>>>,
 }
 
 impl OpenFgaAuthorizationService {
-    /// Connects to OpenFGA and resolves the store and its latest authorization model.
+    /// Builds the service without contacting OpenFGA: the connection opens on first use.
     ///
     /// # Errors
     ///
-    /// Fails if OpenFGA is unreachable, or the store or model doesn't exist.
-    pub async fn connect(config: &config::OpenFga) -> Result<Self, OpenFgaSetupError> {
-        let mut service = OpenFgaServiceClient::connect(config.api_url.clone())
-            .await
-            .map_err(|source| OpenFgaSetupError::Connect {
+    /// Fails if the URL is invalid.
+    pub fn new(config: &config::OpenFga) -> Result<Self, OpenFgaSetupError> {
+        let endpoint =
+            Endpoint::from_shared(config.api_url.clone()).map_err(|source| OpenFgaSetupError::InvalidUrl {
                 url: config.api_url.clone(),
                 source,
             })?;
+        Ok(Self {
+            service: OpenFgaServiceClient::new(endpoint.connect_lazy()),
+            store_name: config.store_name.clone(),
+            store_id: config.store_id.clone(),
+            client: Arc::default(),
+        })
+    }
 
-        let store_id = match &config.store_id {
+    /// Succeeds if OpenFGA answers with the store and model resolved, resolving them first if they aren't yet.
+    /// It backs the `openfga` health check.
+    ///
+    /// # Errors
+    ///
+    /// Fails if OpenFGA doesn't answer, or the store or model can't be resolved.
+    pub async fn ping(&self) -> Result<(), AuthorizationFailure> {
+        let client = self.client().await?;
+        self.service
+            .clone()
+            .read_authorization_models(ReadAuthorizationModelsRequest {
+                store_id: client.store_id().to_owned(),
+                page_size: Some(1),
+                continuation_token: String::new(),
+            })
+            .await
+            .map(drop)
+            .map_err(|e| AuthorizationFailure::new("ping", e))
+    }
+
+    /// The client for the pinned store and model, resolving them on first use.
+    async fn client(&self) -> Result<&OpenFgaClient<Channel>, AuthorizationFailure> {
+        self.client
+            .get_or_try_init(|| self.resolve())
+            .await
+            .map_err(|e| AuthorizationFailure::new("resolve the store and model", e))
+    }
+
+    async fn resolve(&self) -> Result<OpenFgaClient<Channel>, OpenFgaSetupError> {
+        let mut service = self.service.clone();
+        let store_id = match &self.store_id {
             Some(id) => id.clone(),
             None => {
                 service
-                    .get_store_by_name(&config.store_name)
+                    .get_store_by_name(&self.store_name)
                     .await
                     .map_err(|source| OpenFgaSetupError::FindStore {
-                        name: config.store_name.clone(),
+                        name: self.store_name.clone(),
                         source,
                     })?
-                    .ok_or_else(|| OpenFgaSetupError::StoreNotFound(config.store_name.clone()))?
+                    .ok_or_else(|| OpenFgaSetupError::StoreNotFound(self.store_name.clone()))?
                     .id
             }
         };
@@ -99,9 +143,7 @@ impl OpenFgaAuthorizationService {
             .next()
             .ok_or_else(|| OpenFgaSetupError::NoModel(store_id.clone()))?;
 
-        Ok(Self {
-            client: service.into_client(&store_id, &latest.id),
-        })
+        Ok(service.into_client(&store_id, &latest.id))
     }
 
     async fn allowed(
@@ -110,7 +152,8 @@ impl OpenFgaAuthorizationService {
         permission: Permission,
         resource: Resource,
     ) -> Result<bool, AuthorizationFailure> {
-        self.client
+        self.client()
+            .await?
             .check_simple(TupleKeyWithoutCondition {
                 user: user(user_id),
                 relation: permission.relation().to_owned(),
@@ -126,7 +169,8 @@ impl OpenFgaAuthorizationService {
         filter: ReadRequestTupleKey,
     ) -> Result<Vec<TupleKeyWithoutCondition>, AuthorizationFailure> {
         let tuples = self
-            .client
+            .client()
+            .await?
             .read_all_pages(Some(filter), READ_PAGE_SIZE, MAX_READ_PAGES)
             .await
             .map_err(|e| AuthorizationFailure::new("read", e))?;
@@ -149,7 +193,8 @@ impl OpenFgaAuthorizationService {
             on_missing: ConflictBehavior::Ignore,
         };
         for chunk in keys.chunks(MAX_TUPLES_PER_WRITE) {
-            self.client
+            self.client()
+                .await?
                 .write_with_options(None, chunk.to_vec(), options)
                 .await
                 .map_err(|e| AuthorizationFailure::new("delete", e))?;
@@ -191,7 +236,8 @@ impl AuthorizationService for OpenFgaAuthorizationService {
         let span = tracing::info_span!("openfga.listObjects", otel.kind = "client", otel.status_code = tracing::field::Empty, openfga.type = type_name, openfga.relation = permission.relation());
         traced(span, async {
             let objects = self
-                .client
+                .client()
+                .await?
                 .list_objects(type_name, permission.relation(), user(user_id), None, None)
                 .await
                 .map_err(|e| AuthorizationFailure::new("list objects", e))?
@@ -216,7 +262,8 @@ impl AuthorizationService for OpenFgaAuthorizationService {
     async fn write_tuples(&self, tuples: &[Tuple]) -> Result<(), AuthorizationFailure> {
         let keys: Vec<TupleKey> = tuples.iter().map(tuple_key).collect();
         traced(client_span("openfga.writeTuples"), async {
-            self.client
+            self.client()
+                .await?
                 .write(keys, None)
                 .await
                 .map_err(|e| AuthorizationFailure::new("write", e))
@@ -227,7 +274,8 @@ impl AuthorizationService for OpenFgaAuthorizationService {
     async fn delete_tuples(&self, tuples: &[Tuple]) -> Result<(), AuthorizationFailure> {
         let keys: Vec<TupleKeyWithoutCondition> = tuples.iter().map(tuple_key).map(without_condition).collect();
         traced(client_span("openfga.deleteTuples"), async {
-            self.client
+            self.client()
+                .await?
                 .write(None, keys)
                 .await
                 .map_err(|e| AuthorizationFailure::new("delete", e))

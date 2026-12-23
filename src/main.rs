@@ -40,7 +40,7 @@ async fn main() -> ExitCode {
 
 /// Serves until a shutdown signal, then gives in-flight requests up to the shutdown timeout to finish.
 async fn run(config: &Config, telemetry: &Telemetry) -> Result<(), Box<dyn std::error::Error>> {
-    let state = AppState::connect(config, telemetry.metrics.clone()).await?;
+    let state = AppState::new(config, telemetry.metrics.clone())?;
     let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.server.port));
     let listener = tokio::net::TcpListener::bind(address).await?;
     tracing::info!(%address, "listening");
