@@ -19,7 +19,11 @@ pub trait TodoListsApi: Send + Sync + 'static {
     /// Create a todo list
     ///
     /// `POST /todo-lists`
-    async fn create_todo_list(&self, body: CreateTodoListRequest) -> CreateTodoListResponse;
+    async fn create_todo_list(
+        &self,
+        idempotency_key: ::std::option::Option<String>,
+        body: CreateTodoListRequest,
+    ) -> CreateTodoListResponse;
     /// Get a todo list
     ///
     /// `GET /todo-lists/{list-id}`
@@ -45,7 +49,12 @@ pub trait TodoListsApi: Send + Sync + 'static {
     /// Create a todo in a todo list
     ///
     /// `POST /todo-lists/{list-id}/todos`
-    async fn create_todo_in_list(&self, list_id: String, body: CreateTodoRequest) -> CreateTodoInListResponse;
+    async fn create_todo_in_list(
+        &self,
+        list_id: String,
+        idempotency_key: ::std::option::Option<String>,
+        body: CreateTodoRequest,
+    ) -> CreateTodoInListResponse;
     /// Get a todo in a todo list
     ///
     /// `GET /todo-lists/{list-id}/todos/{todo-id}`

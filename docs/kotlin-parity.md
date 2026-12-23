@@ -38,9 +38,16 @@ table and its semantics: claim with `FOR UPDATE SKIP LOCKED`, a lease of the lon
 per-kind timeout (default 4 minutes) and max attempts (default 20, stored in the row), backoff of 2^attempts seconds (at
 most an hour, 50–100% jitter), recurring rows keyed by kind, and `jobs.purge_dead` hourly. The kinds, their settings and
 their payloads are shared, so any template's workers run the others' jobs: `authorization.delete_tuples` (100 attempts)
-with `{"type":"<type>","id":...}`, the type as named in the authorization model (`todo_list`, `todo`). The metric is
-`jobs_runs_total{kind,outcome}` and the gauges `jobs_due`, `jobs_dead` and `jobs_lag_seconds` (by `kind`, sampled every
-15 seconds) in all three.
+with `{"type":"<type>","id":...}`, the type as named in the authorization model (`todo_list`, `todo`), and the hourly
+`idempotency.purge_expired`. The metric is `jobs_runs_total{kind,outcome}` and the gauges `jobs_due`, `jobs_dead` and
+`jobs_lag_seconds` (by `kind`, sampled every 15 seconds) in all three.
+
+`IDEMPOTENCY_TTL` (`24h`) is the same in all three, as is the `idempotency_key` table and its semantics: keys scoped to
+the user, the fingerprint (the hex SHA-256 of `METHOD path\nbody`, so any template replays the others' keys), the claim
+in the create's transaction that waits for a concurrent request with the same key, and a 422 `idempotency-key-reused`
+with a `header` item for a different request. Kotlin and Go send a replay's stored body as stored. Rust returns the
+generated response types, so it parses the stored body and encodes it again: its own keys replay the same bytes, but a
+key first used on Kotlin or Go replays Rust's encoding of that body, whose member order can differ.
 
 Logs are one JSON object per line on stdout in all three, with the request id and trace id on lines written during a
 request. Other field names follow each library (`tracing` here, `slog` in Go, logstash-logback-encoder in Kotlin).

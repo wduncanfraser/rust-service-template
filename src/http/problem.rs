@@ -6,6 +6,7 @@ use todo_api::types::{ApiProblem, ErrorItem as ApiErrorItem};
 
 use crate::core::authorization::{Forbidden, Resource};
 use crate::core::error::ErrorChain;
+use crate::core::idempotency;
 use crate::core::validation::{Code, ValidationErrors};
 use crate::http::middleware::current_request_id;
 
@@ -18,6 +19,7 @@ pub mod types {
     pub const BAD_REQUEST: &str = "https://example.com/errors/bad-request";
     pub const SERVER_ERROR: &str = "https://example.com/errors/server-error";
     pub const BAD_GATEWAY: &str = "https://example.com/errors/bad-gateway";
+    pub const IDEMPOTENCY_KEY_REUSED: &str = "https://example.com/errors/idempotency-key-reused";
 }
 
 /// Fixed details, for categories where every call site uses the same text. Categories whose detail varies (not
@@ -30,6 +32,7 @@ pub mod messages {
     pub const PROVIDER_UNAVAILABLE: &str = "Sign-in provider unavailable, please try again later";
     pub const BODY_TOO_LARGE: &str = "Request body too large";
     pub const UNSUPPORTED_MEDIA_TYPE: &str = "Unsupported media type";
+    pub const IDEMPOTENCY_KEY_REUSED: &str = "Idempotency key already used for a different request";
     /// The detail of a 400 whose `errors` say what's wrong with each field.
     pub const CONTRACT_VIOLATION: &str = "The request doesn't match the API specification";
 }
@@ -66,6 +69,7 @@ impl ErrorItem {
             Code::ValueTooLarge => "Is above the maximum.",
             Code::RequestDeserializationError => "Could not be parsed as JSON.",
             Code::GenericValidationError => "Is invalid.",
+            Code::IdempotencyKeyReused => "Was already used for a different request.",
         };
         Self {
             source,
@@ -213,6 +217,22 @@ impl Problem {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 types::VALIDATION_FAILED,
                 messages::VALIDATION_FAILED,
+            )
+        }
+    }
+
+    /// The 422 for an `Idempotency-Key` used before with a different request; its item names the header.
+    #[must_use]
+    pub fn idempotency_key_reused() -> Self {
+        Self {
+            errors: Some(vec![ErrorItem::contract(
+                Source::Header(idempotency::HEADER.to_owned()),
+                Code::IdempotencyKeyReused,
+            )]),
+            ..Self::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                types::IDEMPOTENCY_KEY_REUSED,
+                messages::IDEMPOTENCY_KEY_REUSED,
             )
         }
     }

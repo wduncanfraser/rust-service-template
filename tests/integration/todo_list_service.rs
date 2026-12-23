@@ -7,6 +7,7 @@ use rust_service_template::core::authorization::{
     AuthorizationFailure, AuthorizationService, CheckError, DELETE_TUPLES_KIND, Permission, Relation, Resource,
     ResourceType, Tuple,
 };
+use rust_service_template::core::idempotency::Outcome;
 use rust_service_template::core::service::Unexpected;
 use rust_service_template::todo::domain::TodoForCreate;
 use rust_service_template::todo_list::domain::{TodoList, TodoListForCreate, TodoListForUpdate};
@@ -14,7 +15,7 @@ use rust_service_template::todo_list::repository;
 use rust_service_template::todo_list::service::{TodoListError, TodoListService};
 use uuid::Uuid;
 
-use crate::support::{Test, TestContext, tests, user};
+use crate::support::{Test, TestContext, idempotency, tests, user};
 use crate::todo_list_repository::page;
 
 pub fn tests() -> Vec<Test> {
@@ -37,7 +38,12 @@ pub async fn create_list(cx: &TestContext, owner: &str, name: &str) -> TodoList 
         name: name.to_owned(),
         description: None,
     };
-    cx.todo_lists().create(owner, input).await.expect("create list")
+    created(cx.todo_lists().create(owner, input, None).await.expect("create list"))
+}
+
+/// The value a create without an idempotency key made.
+pub fn created<T>(outcome: Outcome<T>) -> T {
+    outcome.created().expect("created, not replayed")
 }
 
 pub async fn grant(cx: &TestContext, user_id: &str, relation: Relation, list_id: Uuid) {
@@ -55,7 +61,7 @@ async fn create_makes_the_user_owner(cx: TestContext) {
         name: "Groceries".to_owned(),
         description: Some("Weekly".to_owned()),
     };
-    let list = cx.todo_lists().create(&owner, input).await.expect("create");
+    let list = created(cx.todo_lists().create(&owner, input, None).await.expect("create"));
     assert_eq!(
         (list.name.as_str(), list.description.as_deref()),
         ("Groceries", Some("Weekly"))
@@ -75,7 +81,7 @@ async fn create_rejects_invalid_input(cx: TestContext) {
         name: String::new(),
         description: Some(String::new()),
     };
-    let Err(TodoListError::Invalid(errors)) = cx.todo_lists().create(&owner, input).await else {
+    let Err(TodoListError::Invalid(errors)) = cx.todo_lists().create(&owner, input, None).await else {
         panic!("expected Invalid");
     };
     assert_eq!(
@@ -115,12 +121,19 @@ impl AuthorizationService for FailingWrites {
 }
 
 async fn create_rolls_back_when_the_owner_tuple_fails(cx: TestContext) {
-    let service = TodoListService::new(cx.pool.clone(), Arc::new(FailingWrites(cx.authorization.clone())));
+    let service = TodoListService::new(
+        cx.pool.clone(),
+        Arc::new(FailingWrites(cx.authorization.clone())),
+        idempotency(),
+    );
     let input = TodoListForCreate {
         name: "Orphan".to_owned(),
         description: None,
     };
-    let error = service.create(&user(), input).await.expect_err("tuple write fails");
+    let error = service
+        .create(&user(), input, None)
+        .await
+        .expect_err("tuple write fails");
     assert!(
         matches!(error, TodoListError::Unexpected(Unexpected::Authorization(_))),
         "{error:?}"
@@ -211,7 +224,7 @@ async fn update_renames_and_clears_the_description(cx: TestContext) {
         name: "Old".to_owned(),
         description: Some("Notes".to_owned()),
     };
-    let list = cx.todo_lists().create(&owner, input).await.expect("create");
+    let list = created(cx.todo_lists().create(&owner, input, None).await.expect("create"));
 
     let update = TodoListForUpdate {
         id: list.id,
@@ -238,9 +251,12 @@ async fn delete_removes_the_list_and_its_tuples(cx: TestContext) {
             TodoForCreate {
                 name: "Task".to_owned(),
             },
+            None,
         )
         .await
-        .expect("todo");
+        .expect("todo")
+        .created()
+        .expect("created");
 
     cx.todo_lists().delete(&owner, list.id).await.expect("delete");
 
@@ -284,7 +300,7 @@ async fn delete_cleans_up_more_todos_than_one_write_allows(cx: TestContext) {
         let input = TodoForCreate {
             name: format!("todo {i}"),
         };
-        cx.todos().create(&owner, list.id, input).await.expect("todo");
+        cx.todos().create(&owner, list.id, input, None).await.expect("todo");
     }
     cx.todo_lists().delete(&owner, list.id).await.expect("delete");
     let result = cx.todo_lists().get(&owner, list.id).await;

@@ -12,7 +12,9 @@ use todo_api::{
 };
 use uuid::Uuid;
 
+use crate::core::idempotency::Outcome;
 use crate::http::handler::{respond, user};
+use crate::http::idempotency;
 use crate::http::page::{page_request, pagination};
 use crate::http::problem::{Problem, parse_id, todo_list_not_found, todo_not_found};
 use crate::todo::domain::{Todo, TodoFilter, TodoForCreate, TodoForUpdate};
@@ -79,15 +81,27 @@ pub async fn list_in_list(
 }
 
 /// `POST /todo-lists/{listId}/todos`.
-pub async fn create_in_list(todos: &TodoService, list_id: &str, body: CreateTodoRequest) -> CreateTodoInListResponse {
+pub async fn create_in_list(
+    todos: &TodoService,
+    list_id: &str,
+    idempotency_key: Option<String>,
+    body: CreateTodoRequest,
+) -> CreateTodoInListResponse {
     respond!({
         let user = user()?;
         let list_id = parse_id(list_id, todo_list_not_found)?;
-        let todo = todos
-            .create(&user, list_id, TodoForCreate { name: body.name })
+        let idempotent = idempotency_key
+            .map(|key| idempotency::request(&user, key, encode))
+            .transpose()?;
+        let outcome = todos
+            .create(&user, list_id, TodoForCreate { name: body.name }, idempotent.as_ref())
             .await
             .map_err(problem)?;
-        Ok::<_, Problem>(CreateTodoInListResponse::Created(contract(todo)))
+        let body = match outcome {
+            Outcome::Created(todo) => contract(todo),
+            Outcome::Replayed(response) => idempotency::replayed(&response)?,
+        };
+        Ok::<_, Problem>(CreateTodoInListResponse::Created(body))
     })
 }
 
@@ -144,8 +158,14 @@ fn problem(error: TodoError) -> Problem {
         TodoError::ListNotFound(id) => Problem::not_found(todo_list_not_found(&id)),
         TodoError::Forbidden(forbidden) => Problem::forbidden(&forbidden),
         TodoError::Invalid(errors) => Problem::validation_failed(&errors),
+        TodoError::IdempotencyKeyReused => Problem::idempotency_key_reused(),
         TodoError::Unexpected(error) => Problem::unexpected(&error),
     }
+}
+
+/// The body of a create's 201, as an idempotency key stores it.
+fn encode(todo: &Todo) -> serde_json::Result<String> {
+    serde_json::to_string(&contract(todo.clone()))
 }
 
 fn contract(todo: Todo) -> TodoResponse {

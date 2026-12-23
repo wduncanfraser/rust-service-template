@@ -219,11 +219,41 @@ where
 }
 async fn create_todo_list_handler<T>(
     ::axum::extract::State(api): ::axum::extract::State<T>,
+    __headers: ::axum::http::HeaderMap,
     __request: ::axum::extract::Request,
 ) -> ::axum::response::Response
 where
     T: super::api::TodoListsApi + Clone + Send + Sync + 'static,
 {
+    let mut __values = __headers.get_all("Idempotency-Key").iter();
+    let idempotency_key: ::std::option::Option<String> = match (__values.next(), __values.next()) {
+        (Some(value), None) => match value.to_str() {
+            Ok(raw) => {
+                match super::validation::decode_parameter(
+                    raw,
+                    super::validation::VALIDATION_TARGET_6_HEADER_0,
+                    "/header/Idempotency-Key",
+                    true,
+                ) {
+                    Ok(value) => Some(value),
+                    Err(rejection) => {
+                        return ::axum::response::IntoResponse::into_response(rejection);
+                    }
+                }
+            }
+            Err(_) => {
+                return ::axum::response::IntoResponse::into_response(super::validation::malformed_parameter(
+                    "/header/Idempotency-Key",
+                ));
+            }
+        },
+        (None, _) => None,
+        _ => {
+            return ::axum::response::IntoResponse::into_response(super::validation::malformed_parameter(
+                "/header/Idempotency-Key",
+            ));
+        }
+    };
     let body: CreateTodoListRequest = match super::validation::decode_json_body::<CreateTodoListRequest>(
         __request,
         super::validation::VALIDATION_TARGET_5_BODY,
@@ -239,7 +269,7 @@ where
         }
         Err(rejection) => return ::axum::response::IntoResponse::into_response(rejection),
     };
-    ::axum::response::IntoResponse::into_response(api.create_todo_list(body).await)
+    ::axum::response::IntoResponse::into_response(api.create_todo_list(idempotency_key, body).await)
 }
 async fn get_todo_list_handler<T>(
     ::axum::extract::State(api): ::axum::extract::State<T>,
@@ -261,7 +291,7 @@ where
         Some(raw) => {
             match super::validation::decode_parameter(
                 &raw,
-                super::validation::VALIDATION_TARGET_6_PATH_0,
+                super::validation::VALIDATION_TARGET_7_PATH_0,
                 "/path/list-id",
                 true,
             ) {
@@ -298,7 +328,7 @@ where
         Some(raw) => {
             match super::validation::decode_parameter(
                 &raw,
-                super::validation::VALIDATION_TARGET_8_PATH_0,
+                super::validation::VALIDATION_TARGET_9_PATH_0,
                 "/path/list-id",
                 true,
             ) {
@@ -314,7 +344,7 @@ where
     };
     let body: UpdateTodoListRequest = match super::validation::decode_json_body::<UpdateTodoListRequest>(
         __request,
-        super::validation::VALIDATION_TARGET_7_BODY,
+        super::validation::VALIDATION_TARGET_8_BODY,
         "application/json",
         true,
         67108864usize,
@@ -349,7 +379,7 @@ where
         Some(raw) => {
             match super::validation::decode_parameter(
                 &raw,
-                super::validation::VALIDATION_TARGET_9_PATH_0,
+                super::validation::VALIDATION_TARGET_10_PATH_0,
                 "/path/list-id",
                 true,
             ) {
@@ -386,7 +416,7 @@ where
         Some(raw) => {
             match super::validation::decode_parameter(
                 &raw,
-                super::validation::VALIDATION_TARGET_10_PATH_0,
+                super::validation::VALIDATION_TARGET_11_PATH_0,
                 "/path/list-id",
                 true,
             ) {
@@ -408,7 +438,7 @@ where
     };
     if let Some(value) = &__q.page_size {
         if let Err(rejection) = super::validation::validate_parameter(
-            super::validation::VALIDATION_TARGET_11_QUERY_1,
+            super::validation::VALIDATION_TARGET_12_QUERY_1,
             "/query/pageSize",
             value,
         ) {
@@ -417,14 +447,14 @@ where
     }
     if let Some(value) = &__q.page {
         if let Err(rejection) =
-            super::validation::validate_parameter(super::validation::VALIDATION_TARGET_12_QUERY_2, "/query/page", value)
+            super::validation::validate_parameter(super::validation::VALIDATION_TARGET_13_QUERY_2, "/query/page", value)
         {
             return ::axum::response::IntoResponse::into_response(rejection);
         }
     }
     if let Some(value) = &__q.completed {
         if let Err(rejection) = super::validation::validate_parameter(
-            super::validation::VALIDATION_TARGET_13_QUERY_3,
+            super::validation::VALIDATION_TARGET_14_QUERY_3,
             "/query/completed",
             value,
         ) {
@@ -442,58 +472,8 @@ async fn create_todo_in_list_handler<T>(
         ::axum::extract::Path<::std::collections::HashMap<String, String>>,
         ::axum::extract::rejection::PathRejection,
     >,
+    __headers: ::axum::http::HeaderMap,
     __request: ::axum::extract::Request,
-) -> ::axum::response::Response
-where
-    T: super::api::TodoListsApi + Clone + Send + Sync + 'static,
-{
-    let ::axum::extract::Path(mut __path_values) = match __path_result {
-        Ok(path) => path,
-        Err(_) => {
-            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::BAD_REQUEST);
-        }
-    };
-    let list_id: String = match __path_values.remove("list-id") {
-        Some(raw) => {
-            match super::validation::decode_parameter(
-                &raw,
-                super::validation::VALIDATION_TARGET_15_PATH_0,
-                "/path/list-id",
-                true,
-            ) {
-                Ok(value) => value,
-                Err(rejection) => {
-                    return ::axum::response::IntoResponse::into_response(rejection);
-                }
-            }
-        }
-        None => {
-            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-    let body: CreateTodoRequest = match super::validation::decode_json_body::<CreateTodoRequest>(
-        __request,
-        super::validation::VALIDATION_TARGET_14_BODY,
-        "application/json",
-        true,
-        67108864usize,
-    )
-    .await
-    {
-        Ok(Some(body)) => body,
-        Ok(None) => {
-            return ::axum::response::IntoResponse::into_response(super::validation::generated_contract_error());
-        }
-        Err(rejection) => return ::axum::response::IntoResponse::into_response(rejection),
-    };
-    ::axum::response::IntoResponse::into_response(api.create_todo_in_list(list_id, body).await)
-}
-async fn get_todo_in_list_handler<T>(
-    ::axum::extract::State(api): ::axum::extract::State<T>,
-    __path_result: ::std::result::Result<
-        ::axum::extract::Path<::std::collections::HashMap<String, String>>,
-        ::axum::extract::rejection::PathRejection,
-    >,
 ) -> ::axum::response::Response
 where
     T: super::api::TodoListsApi + Clone + Send + Sync + 'static,
@@ -522,11 +502,91 @@ where
             return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::INTERNAL_SERVER_ERROR);
         }
     };
+    let mut __values = __headers.get_all("Idempotency-Key").iter();
+    let idempotency_key: ::std::option::Option<String> = match (__values.next(), __values.next()) {
+        (Some(value), None) => match value.to_str() {
+            Ok(raw) => {
+                match super::validation::decode_parameter(
+                    raw,
+                    super::validation::VALIDATION_TARGET_17_HEADER_1,
+                    "/header/Idempotency-Key",
+                    true,
+                ) {
+                    Ok(value) => Some(value),
+                    Err(rejection) => {
+                        return ::axum::response::IntoResponse::into_response(rejection);
+                    }
+                }
+            }
+            Err(_) => {
+                return ::axum::response::IntoResponse::into_response(super::validation::malformed_parameter(
+                    "/header/Idempotency-Key",
+                ));
+            }
+        },
+        (None, _) => None,
+        _ => {
+            return ::axum::response::IntoResponse::into_response(super::validation::malformed_parameter(
+                "/header/Idempotency-Key",
+            ));
+        }
+    };
+    let body: CreateTodoRequest = match super::validation::decode_json_body::<CreateTodoRequest>(
+        __request,
+        super::validation::VALIDATION_TARGET_15_BODY,
+        "application/json",
+        true,
+        67108864usize,
+    )
+    .await
+    {
+        Ok(Some(body)) => body,
+        Ok(None) => {
+            return ::axum::response::IntoResponse::into_response(super::validation::generated_contract_error());
+        }
+        Err(rejection) => return ::axum::response::IntoResponse::into_response(rejection),
+    };
+    ::axum::response::IntoResponse::into_response(api.create_todo_in_list(list_id, idempotency_key, body).await)
+}
+async fn get_todo_in_list_handler<T>(
+    ::axum::extract::State(api): ::axum::extract::State<T>,
+    __path_result: ::std::result::Result<
+        ::axum::extract::Path<::std::collections::HashMap<String, String>>,
+        ::axum::extract::rejection::PathRejection,
+    >,
+) -> ::axum::response::Response
+where
+    T: super::api::TodoListsApi + Clone + Send + Sync + 'static,
+{
+    let ::axum::extract::Path(mut __path_values) = match __path_result {
+        Ok(path) => path,
+        Err(_) => {
+            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::BAD_REQUEST);
+        }
+    };
+    let list_id: String = match __path_values.remove("list-id") {
+        Some(raw) => {
+            match super::validation::decode_parameter(
+                &raw,
+                super::validation::VALIDATION_TARGET_18_PATH_0,
+                "/path/list-id",
+                true,
+            ) {
+                Ok(value) => value,
+                Err(rejection) => {
+                    return ::axum::response::IntoResponse::into_response(rejection);
+                }
+            }
+        }
+        None => {
+            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    };
     let todo_id: String = match __path_values.remove("todo-id") {
         Some(raw) => {
             match super::validation::decode_parameter(
                 &raw,
-                super::validation::VALIDATION_TARGET_17_PATH_1,
+                super::validation::VALIDATION_TARGET_19_PATH_1,
                 "/path/todo-id",
                 true,
             ) {
@@ -563,7 +623,7 @@ where
         Some(raw) => {
             match super::validation::decode_parameter(
                 &raw,
-                super::validation::VALIDATION_TARGET_19_PATH_0,
+                super::validation::VALIDATION_TARGET_21_PATH_0,
                 "/path/list-id",
                 true,
             ) {
@@ -581,7 +641,7 @@ where
         Some(raw) => {
             match super::validation::decode_parameter(
                 &raw,
-                super::validation::VALIDATION_TARGET_20_PATH_1,
+                super::validation::VALIDATION_TARGET_22_PATH_1,
                 "/path/todo-id",
                 true,
             ) {
@@ -597,7 +657,7 @@ where
     };
     let body: UpdateTodoRequest = match super::validation::decode_json_body::<UpdateTodoRequest>(
         __request,
-        super::validation::VALIDATION_TARGET_18_BODY,
+        super::validation::VALIDATION_TARGET_20_BODY,
         "application/json",
         true,
         67108864usize,
@@ -632,7 +692,7 @@ where
         Some(raw) => {
             match super::validation::decode_parameter(
                 &raw,
-                super::validation::VALIDATION_TARGET_21_PATH_0,
+                super::validation::VALIDATION_TARGET_23_PATH_0,
                 "/path/list-id",
                 true,
             ) {
@@ -650,7 +710,7 @@ where
         Some(raw) => {
             match super::validation::decode_parameter(
                 &raw,
-                super::validation::VALIDATION_TARGET_22_PATH_1,
+                super::validation::VALIDATION_TARGET_24_PATH_1,
                 "/path/todo-id",
                 true,
             ) {

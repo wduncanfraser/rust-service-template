@@ -12,6 +12,7 @@ use rust_service_template::config::{self, Config};
 use rust_service_template::core::authorization::{
     AuthorizationService, DeleteTuplesJobHandler, OpenFgaAuthorizationService,
 };
+use rust_service_template::core::idempotency::{Idempotency, PurgeJobHandler};
 use rust_service_template::core::jobs::{JobHandler, Kind, Worker};
 use rust_service_template::telemetry::{Metrics, Monitoring};
 use rust_service_template::todo::api::TodosHandler;
@@ -122,17 +123,19 @@ impl TestContext {
     }
 
     pub fn todo_lists(&self) -> TodoListService {
-        TodoListService::new(self.pool.clone(), self.authorization.clone())
+        TodoListService::new(self.pool.clone(), self.authorization.clone(), idempotency())
     }
 
     pub fn todos(&self) -> TodoService {
-        TodoService::new(self.pool.clone(), self.authorization.clone())
+        TodoService::new(self.pool.clone(), self.authorization.clone(), idempotency())
     }
 
     /// The application's job handlers, with no worker loops: tests run jobs with [`Self::run_due_jobs`].
     pub fn jobs(&self) -> Worker {
-        let handlers: Vec<Arc<dyn JobHandler>> =
-            vec![Arc::new(DeleteTuplesJobHandler::new(self.authorization.clone()))];
+        let handlers: Vec<Arc<dyn JobHandler>> = vec![
+            Arc::new(DeleteTuplesJobHandler::new(self.authorization.clone())),
+            Arc::new(PurgeJobHandler::new(self.pool.clone(), IDEMPOTENCY_TTL)),
+        ];
         Worker::new(
             self.pool.clone(),
             &jobs_config(0),
@@ -164,6 +167,14 @@ pub fn jobs_config(workers: usize) -> config::Jobs {
         retention: std::time::Duration::from_hours(14 * 24),
         poll_interval: std::time::Duration::from_secs(1),
     }
+}
+
+/// The default idempotency key TTL.
+pub const IDEMPOTENCY_TTL: std::time::Duration = std::time::Duration::from_hours(24);
+
+/// Idempotency keys with the default TTL.
+pub fn idempotency() -> Idempotency {
+    Idempotency::new(IDEMPOTENCY_TTL)
 }
 
 /// A user id no other test uses.

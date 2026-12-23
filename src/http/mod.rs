@@ -3,6 +3,7 @@
 
 pub mod contract;
 pub mod handler;
+pub mod idempotency;
 pub mod middleware;
 pub mod page;
 pub mod problem;
