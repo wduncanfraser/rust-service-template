@@ -97,17 +97,18 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
 ### Services and authorization
 
 - Services (`TodoListService`, `TodoService`) hold a `PgPool` and an `Arc<dyn AuthorizationService>`. Each method takes
-  the acting `user_id`, and follows: `input.validate()?` → `check` → `pool.begin()` → repository calls → tuple
-  writes/deletes → `tx.commit()`. Checks stay before `begin()` (no pooled connection held across OpenFGA); tuple
-  writes stay before `commit()` (a failed write drops the transaction, rolling the row back). Listings use
+  the acting `user_id`, and follows: `input.validate()?` → `check` → `pool.begin()` → repository calls → tuple writes →
+  `tx.commit()`. Checks stay before `begin()` (no pooled connection held across OpenFGA); tuple writes stay before
+  `commit()` (a failed write drops the transaction, rolling the row back). Deletes go the other way: they enqueue a
+  `DeleteTuplesJobHandler` (`DELETE_TUPLES_KIND`) on `tx`, which deletes the tuples after commit. Listings use
   `begin_read_snapshot`.
 - Errors: one enum per module (`NotFound(id)`, `Forbidden`, `Invalid(ValidationErrors)`, `Unexpected`; `TodoError`
   also has `ListNotFound`). Map `CheckError` and `RepositoryError::NotFound` explicitly (`from_check`,
   `from_repository`): there is deliberately no `From<RepositoryError>`, so a missing row can't silently become
   `Unexpected`. `?` works for `sqlx::Error` and `AuthorizationFailure` (both `Unexpected`).
 - `fga/authorization-model.fga` is the model's source of truth. Relations are assigned on `todo_list` only; a todo
-  inherits through `parent_list`. `TodoService::delete` deletes the single `parent_list` tuple: switch it to
-  `delete_all_tuples_for` if todos ever get their own relations.
+  inherits through `parent_list`. `DeleteTuplesJobHandler` runs `delete_all_tuples_for`, which deletes whatever tuples
+  exist, so per-todo relations need no change there.
 - `Resource`, `Permission`, `Relation` and `Tuple` are enums: a new resource type or permission is a new variant, and
   the OpenFGA mapping (`openfga.rs`) must handle it. `parent_list` tuples put the child todo in the object and the
   list in the user (`todo:<id>#parent_list@todo_list:<id>`).
@@ -154,6 +155,18 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
   `metrics::duration_histogram` for the shared buckets. Never use unbounded attribute values (raw paths, ids);
   `http.route` is set only for matched routes.
 - `Metrics` holds the meter provider: dropping its last clone shuts the provider down.
+
+### Background jobs (`core::jobs`)
+
+A hand-rolled Postgres queue (the `job` table). Enqueue with `jobs::enqueue(&mut tx, kind, payload)` inside the caller's
+transaction, so the job commits with the change. A `jobs::JobHandler` runs a `jobs::Kind`, which sets the kind's
+`max_attempts` and `timeout` (per kind, in code; `JOBS_RETENTION`/`JOBS_POLL_INTERVAL` are the deployment settings); add
+it to the `Worker::new` call in `AppState::new` (and in `TestContext::jobs`). `Worker::new` adds `PurgeJobHandler`
+itself. Handlers must be idempotent (at-least-once: a lost lease reruns one). An `interval` makes a kind recurring (one
+row, rescheduled after each run). The started worker samples the queue into the `jobs.due`/`jobs.dead`/`jobs.lag`
+gauges. `main.rs` starts the workers next to the server and stops them on shutdown; `JOBS_WORKERS=0` runs none.
+Integration tests run jobs with `cx.run_due_jobs()` and count them with `cx.job_count(kind)`. Semantics are in the
+README's Background jobs section.
 
 ### Testing
 

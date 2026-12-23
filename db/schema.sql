@@ -71,6 +71,109 @@ SET default_tablespace = '';
 SET default_table_access_method = heap;
 
 --
+-- Name: job; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.job (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    kind text NOT NULL,
+    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
+    unique_key text,
+    run_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    locked_until timestamp with time zone,
+    attempts integer DEFAULT 0 NOT NULL,
+    max_attempts integer DEFAULT 20 NOT NULL,
+    last_error text,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+
+--
+-- Name: TABLE job; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.job IS 'Background jobs: enqueued in the caller''s transaction, run by workers after commit.';
+
+
+--
+-- Name: COLUMN job.id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.job.id IS 'The unique id (Primary Key) for this table.';
+
+
+--
+-- Name: COLUMN job.kind; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.job.kind IS 'What the job does, e.g. authorization.delete_tuples; selects its handler.';
+
+
+--
+-- Name: COLUMN job.payload; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.job.payload IS 'The job''s arguments, as JSON.';
+
+
+--
+-- Name: COLUMN job.unique_key; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.job.unique_key IS 'Set for a recurring job (to its kind), so each schedule has one row.';
+
+
+--
+-- Name: COLUMN job.run_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.job.run_at IS 'When the job is next due.';
+
+
+--
+-- Name: COLUMN job.locked_until; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.job.locked_until IS 'The lease of the worker running the job; another may claim it once this passes.';
+
+
+--
+-- Name: COLUMN job.attempts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.job.attempts IS 'How many times the job has been claimed since it last succeeded.';
+
+
+--
+-- Name: COLUMN job.max_attempts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.job.max_attempts IS 'Once attempts reaches this, the job is dead: kept for inspection, never claimed.';
+
+
+--
+-- Name: COLUMN job.last_error; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.job.last_error IS 'Why the last attempt failed.';
+
+
+--
+-- Name: COLUMN job.created_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.job.created_at IS 'The date / time that this record was created.';
+
+
+--
+-- Name: COLUMN job.updated_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.job.updated_at IS 'The date / time that this record was last updated.';
+
+
+--
 -- Name: schema_migrations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -214,6 +317,22 @@ COMMENT ON COLUMN public.todo_list.updated_at IS 'The date / time that this reco
 
 
 --
+-- Name: job job_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job
+    ADD CONSTRAINT job_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: job job_unique_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job
+    ADD CONSTRAINT job_unique_key_key UNIQUE (unique_key);
+
+
+--
 -- Name: schema_migrations schema_migrations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -238,6 +357,13 @@ ALTER TABLE ONLY public.todo
 
 
 --
+-- Name: idx_job_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_job_due ON public.job USING btree (run_at) WHERE (attempts < max_attempts);
+
+
+--
 -- Name: idx_todo_created_by_user_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -256,6 +382,13 @@ CREATE INDEX idx_todo_list_created_by_user_id ON public.todo_list USING btree (c
 --
 
 CREATE INDEX idx_todo_todo_list_id ON public.todo USING btree (todo_list_id);
+
+
+--
+-- Name: job trg_job_modified; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_job_modified BEFORE UPDATE ON public.job FOR EACH ROW EXECUTE FUNCTION util.f_update_standard_modified_fields();
 
 
 --
@@ -297,4 +430,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20250719174315'),
     ('20260304000000'),
     ('20260426000000'),
-    ('20260426000001');
+    ('20260426000001'),
+    ('20261223000000');

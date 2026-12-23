@@ -38,12 +38,14 @@ async fn main() -> ExitCode {
     code
 }
 
-/// Serves until a shutdown signal, then gives in-flight requests up to the shutdown timeout to finish.
+/// Serves and runs the job workers until a shutdown signal, then gives in-flight requests and running jobs up to the
+/// shutdown timeout to finish.
 async fn run(config: &Config, telemetry: &Telemetry) -> Result<(), Box<dyn std::error::Error>> {
     let state = AppState::new(config, telemetry.metrics.clone())?;
     let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.server.port));
     let listener = tokio::net::TcpListener::bind(address).await?;
     tracing::info!(%address, "listening");
+    let workers = state.jobs.start();
 
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let server = axum::serve(listener, app::router(state))
@@ -59,7 +61,11 @@ async fn run(config: &Config, telemetry: &Telemetry) -> Result<(), Box<dyn std::
     }
     tracing::info!(timeout = ?config.server.shutdown_timeout, "shutting down");
     let _ = stop.send(());
-    if let Ok(result) = tokio::time::timeout(config.server.shutdown_timeout, server).await {
+    let (finished, ()) = tokio::join!(
+        tokio::time::timeout(config.server.shutdown_timeout, server),
+        workers.stop(config.server.shutdown_timeout),
+    );
+    if let Ok(result) = finished {
         Ok(result?)
     } else {
         tracing::warn!("shutdown timeout elapsed with requests still in flight");

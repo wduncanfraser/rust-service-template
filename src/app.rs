@@ -13,8 +13,9 @@ use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 
 use crate::authn::{Authenticator, DiscordEndpoints, DiscordProvider, SessionStore, require_session};
 use crate::config::{self, Config};
-use crate::core::authorization::{OpenFgaAuthorizationService, OpenFgaSetupError};
+use crate::core::authorization::{DeleteTuplesJobHandler, OpenFgaAuthorizationService, OpenFgaSetupError};
 use crate::core::database;
+use crate::core::jobs::Worker;
 use crate::http::contract::rewrite_rejections;
 use crate::http::middleware::{access_log, limit_body, panic_response, request_id};
 use crate::http::problem::{Problem, types};
@@ -39,6 +40,8 @@ pub struct AppState {
     pub cors: config::Cors,
     /// The API request body limit.
     pub max_body_bytes: usize,
+    /// The background job workers, which [`Worker::start`] runs.
+    pub jobs: Worker,
 }
 
 /// A dependency couldn't be set up at startup.
@@ -73,6 +76,12 @@ impl AppState {
             ConnectionManagerConfig::default(),
         )?;
         let provider = DiscordProvider::new(&config.authentication.oauth, DiscordEndpoints::default())?;
+        let jobs = Worker::new(
+            pool.clone(),
+            &config.jobs,
+            metrics.meter(),
+            vec![Arc::new(DeleteTuplesJobHandler::new(authorization.clone()))],
+        );
         Ok(Self {
             todo_lists: TodoListsHandler::new(
                 TodoListService::new(pool.clone(), authorization.clone()),
@@ -83,6 +92,7 @@ impl AppState {
             monitoring: Monitoring::new(metrics, pool, redis, openfga),
             cors: config.cors.clone(),
             max_body_bytes: config.server.max_body_bytes,
+            jobs,
         })
     }
 }

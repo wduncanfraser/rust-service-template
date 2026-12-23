@@ -11,6 +11,7 @@ pub struct Config {
     pub database: Database,
     pub redis: Redis,
     pub openfga: OpenFga,
+    pub jobs: Jobs,
     /// `LOG_LEVEL`: minimum log level (`trace`, `debug`, `info`, `warn` or `error`). Default `INFO`.
     pub log_level: String,
 }
@@ -31,6 +32,17 @@ pub struct Server {
 /// The generated router's own body limit (`max_body_bytes` in `api/openapi-to-rust.toml`), so the configured
 /// limit is the one that applies.
 pub const MAX_BODY_BYTES_CEILING: usize = 64 * 1024 * 1024;
+
+/// Background job settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Jobs {
+    /// `JOBS_WORKERS`: how many jobs this replica runs at once. `0` runs none; enqueueing still works. Default `2`.
+    pub workers: usize,
+    /// `JOBS_RETENTION`: how long a dead or orphaned job is kept before it's purged. Default `336h` (14 days).
+    pub retention: Duration,
+    /// `JOBS_POLL_INTERVAL`: how long an idle worker waits before looking for due jobs again. Default `1s`.
+    pub poll_interval: Duration,
+}
 
 /// Browser origins allowed to call the API.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,11 +199,7 @@ impl Config {
                 port: var(&lookup, "SERVER_PORT", "8080", |v| {
                     v.parse().map_err(|e| format!("{e}"))
                 })?,
-                shutdown_timeout: var(&lookup, "SERVER_SHUTDOWN_TIMEOUT", "15s", |v| {
-                    v.parse::<jiff::SignedDuration>()
-                        .map_err(|e| e.to_string())
-                        .and_then(|d| Duration::try_from(d).map_err(|_| "must not be negative".to_owned()))
-                })?,
+                shutdown_timeout: var(&lookup, "SERVER_SHUTDOWN_TIMEOUT", "15s", duration)?,
                 max_body_bytes: var(&lookup, "SERVER_MAX_BODY_BYTES", "1048576", |v| {
                     v.parse().map_err(|e| format!("{e}")).and_then(|bytes| match bytes {
                         1..=MAX_BODY_BYTES_CEILING => Ok(bytes),
@@ -260,9 +268,33 @@ impl Config {
                 store_name: string(&lookup, "OPENFGA_STORENAME", "todo"),
                 store_id: lookup("OPENFGA_STOREID").filter(|id| !id.is_empty()),
             },
+            jobs: Jobs {
+                workers: var(&lookup, "JOBS_WORKERS", "2", |v| v.parse().map_err(|e| format!("{e}")))?,
+                retention: var(&lookup, "JOBS_RETENTION", "336h", positive_duration)?,
+                poll_interval: var(&lookup, "JOBS_POLL_INTERVAL", "1s", positive_duration)?,
+            },
             log_level: string(&lookup, "LOG_LEVEL", "INFO"),
         })
     }
+}
+
+/// A duration such as `15s`, `1m 30s` or `PT45S`.
+fn duration(value: &str) -> Result<Duration, String> {
+    value
+        .parse::<jiff::SignedDuration>()
+        .map_err(|e| e.to_string())
+        .and_then(|d| Duration::try_from(d).map_err(|_| "must not be negative".to_owned()))
+}
+
+/// A [`duration`] greater than zero.
+fn positive_duration(value: &str) -> Result<Duration, String> {
+    duration(value).and_then(|d| {
+        if d.is_zero() {
+            Err("must be positive".to_owned())
+        } else {
+            Ok(d)
+        }
+    })
 }
 
 /// The variable `name`, or `default` when it is unset.
@@ -392,6 +424,30 @@ mod tests {
                 error.to_string().starts_with("invalid SERVER_SHUTDOWN_TIMEOUT"),
                 "{error}"
             );
+        }
+    }
+
+    #[test]
+    fn job_settings_default_and_parse() {
+        let jobs = config(&[]).expect("defaults").jobs;
+        assert_eq!(
+            (jobs.workers, jobs.retention, jobs.poll_interval),
+            (2, Duration::from_hours(14 * 24), Duration::from_secs(1))
+        );
+        let jobs = config(&[("JOBS_RETENTION", "72h"), ("JOBS_POLL_INTERVAL", "500ms")])
+            .expect("valid")
+            .jobs;
+        assert_eq!(
+            (jobs.retention, jobs.poll_interval),
+            (Duration::from_hours(72), Duration::from_millis(500))
+        );
+        for (name, value) in [
+            ("JOBS_WORKERS", "-1"),
+            ("JOBS_RETENTION", "0s"),
+            ("JOBS_POLL_INTERVAL", "soon"),
+        ] {
+            let error = config(&[(name, value)]).expect_err(value);
+            assert!(error.to_string().starts_with(&format!("invalid {name}")), "{error}");
         }
     }
 

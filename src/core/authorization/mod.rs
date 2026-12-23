@@ -8,6 +8,7 @@
 //! shared on their own. Adding that is a model change: give `type todo` its own relations and union them
 //! with the inherited ones.
 
+mod jobs;
 mod openfga;
 
 use std::fmt;
@@ -15,6 +16,7 @@ use std::fmt;
 use async_trait::async_trait;
 use uuid::Uuid;
 
+pub use jobs::{DELETE_TUPLES_KIND, DeleteTuplesJobHandler};
 pub use openfga::{OpenFgaAuthorizationService, OpenFgaSetupError};
 
 /// A kind of resource, without an id: what [`AuthorizationService::list_resource_ids`] queries.
@@ -22,6 +24,25 @@ pub use openfga::{OpenFgaAuthorizationService, OpenFgaSetupError};
 pub enum ResourceType {
     TodoList,
     Todo,
+}
+
+impl ResourceType {
+    const ALL: [Self; 2] = [Self::TodoList, Self::Todo];
+
+    /// The type's name in the authorization model (`fga/authorization-model.fga`), such as `todo_list`.
+    #[must_use]
+    pub fn model_name(self) -> &'static str {
+        match self {
+            Self::TodoList => "todo_list",
+            Self::Todo => "todo",
+        }
+    }
+
+    /// The type named `name` in the authorization model, if there is one.
+    #[must_use]
+    pub fn from_model_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.model_name() == name)
+    }
 }
 
 /// Something a permission is checked on and tuples are written about.
@@ -200,16 +221,18 @@ pub trait AuthorizationService: Send + Sync + fmt::Debug {
     /// Fails if the delete fails; nothing is deleted then.
     async fn delete_tuples(&self, tuples: &[Tuple]) -> Result<(), AuthorizationFailure>;
 
-    /// Deletes every tuple `resource` takes part in: relations held on it (`owner`, `editor`, `viewer`) and
-    /// links pointing at it (its todos' `parent_list`). Call it when a resource is destroyed, so nothing is
+    /// Deletes every tuple the resource of `resource_type` with `id` takes part in: relations held on it (`owner`,
+    /// `editor`, `viewer`) and links pointing at it (its todos' `parent_list`). It takes a type and id rather than a
+    /// [`Resource`], since that's all a deletion needs. Call it when a resource is destroyed, so nothing is
     /// orphaned. Idempotent.
     ///
-    /// Links pointing at the resource go first and the relations held on it last. If deletion fails partway,
-    /// the grants that let the caller delete the resource are still there, so the caller can retry.
-    /// Whether the deletion is atomic depends on the implementation.
+    /// Links pointing at the resource go first and the relations held on it last, so if deletion fails partway the
+    /// resource's own grants are the last to go. Whether the deletion is atomic depends on the implementation.
+    /// Services don't call it in a request: they enqueue a [`DeleteTuplesJobHandler`] with the row delete, which
+    /// calls it after commit and retries it until it succeeds.
     ///
     /// # Errors
     ///
     /// Fails if a read or delete fails.
-    async fn delete_all_tuples_for(&self, resource: Resource) -> Result<(), AuthorizationFailure>;
+    async fn delete_all_tuples_for(&self, resource_type: ResourceType, id: Uuid) -> Result<(), AuthorizationFailure>;
 }
