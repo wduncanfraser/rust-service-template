@@ -9,7 +9,10 @@ use redis::aio::ConnectionManager;
 use rust_service_template::app::{self, AppState};
 use rust_service_template::authn::{Authenticator, DiscordEndpoints, DiscordProvider, SessionStore};
 use rust_service_template::config::{self, Config};
-use rust_service_template::core::authorization::{AuthorizationService, OpenFgaAuthorizationService};
+use rust_service_template::core::authorization::{
+    AuthorizationService, DeleteTuplesJobHandler, OpenFgaAuthorizationService,
+};
+use rust_service_template::core::jobs::{JobHandler, Kind, Worker};
 use rust_service_template::telemetry::{Metrics, Monitoring};
 use rust_service_template::todo::api::TodosHandler;
 use rust_service_template::todo::service::TodoService;
@@ -99,6 +102,7 @@ impl TestContext {
             monitoring: Monitoring::new(metrics, health_pool, self.redis.clone(), self.openfga.clone()),
             cors: config.cors,
             max_body_bytes: config.server.max_body_bytes,
+            jobs: self.jobs(),
         })
     }
 
@@ -123,6 +127,42 @@ impl TestContext {
 
     pub fn todos(&self) -> TodoService {
         TodoService::new(self.pool.clone(), self.authorization.clone())
+    }
+
+    /// The application's job handlers, with no worker loops: tests run jobs with [`Self::run_due_jobs`].
+    pub fn jobs(&self) -> Worker {
+        let handlers: Vec<Arc<dyn JobHandler>> =
+            vec![Arc::new(DeleteTuplesJobHandler::new(self.authorization.clone()))];
+        Worker::new(
+            self.pool.clone(),
+            &jobs_config(0),
+            Metrics::prometheus_only().meter(),
+            handlers,
+        )
+    }
+
+    /// Runs the jobs that are due, as a worker would. These include the recurring ones, which the first run
+    /// registers.
+    pub async fn run_due_jobs(&self) -> usize {
+        self.jobs().run_due(100).await
+    }
+
+    /// How many jobs of `kind` exist, due or not.
+    pub async fn job_count(&self, kind: Kind) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM job WHERE kind = $1")
+            .bind(kind.name)
+            .fetch_one(&self.pool)
+            .await
+            .expect("job count")
+    }
+}
+
+/// The default job settings, with `workers` loops.
+pub fn jobs_config(workers: usize) -> config::Jobs {
+    config::Jobs {
+        workers,
+        retention: std::time::Duration::from_hours(14 * 24),
+        poll_interval: std::time::Duration::from_secs(1),
     }
 }
 

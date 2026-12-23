@@ -33,6 +33,15 @@ and `LOG_LEVEL`. Kotlin differs in two ways: its `DATABASE_URL` default is an R2
 (`r2dbc:postgresql://localhost:5432/todo`), and its shutdown settings are `KTOR_SHUTDOWN_GRACE_PERIOD` and
 `KTOR_SHUTDOWN_TIMEOUT` instead of `SERVER_SHUTDOWN_TIMEOUT`.
 
+`JOBS_WORKERS`, `JOBS_RETENTION` (`336h`) and `JOBS_POLL_INTERVAL` (`1s`) are the same in all three, as is the `job`
+table and its semantics: claim with `FOR UPDATE SKIP LOCKED`, a lease of the longest handler timeout plus a minute,
+per-kind timeout (default 4 minutes) and max attempts (default 20, stored in the row), backoff of 2^attempts seconds (at
+most an hour, 50–100% jitter), recurring rows keyed by kind, and `jobs.purge_dead` hourly. The kinds, their settings and
+their payloads are shared, so any template's workers run the others' jobs: `authorization.delete_tuples` (100 attempts)
+with `{"type":"<type>","id":...}`, the type as named in the authorization model (`todo_list`, `todo`). The metric is
+`jobs_runs_total{kind,outcome}` and the gauges `jobs_due`, `jobs_dead` and `jobs_lag_seconds` (by `kind`, sampled every
+15 seconds) in all three.
+
 Logs are one JSON object per line on stdout in all three, with the request id and trace id on lines written during a
 request. Other field names follow each library (`tracing` here, `slog` in Go, logstash-logback-encoder in Kotlin).
 

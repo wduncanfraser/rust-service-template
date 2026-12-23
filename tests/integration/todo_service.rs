@@ -1,6 +1,6 @@
 //! `TodoService` against Postgres and OpenFGA.
 
-use rust_service_template::core::authorization::{CheckError, Permission, Relation, Resource};
+use rust_service_template::core::authorization::{CheckError, DELETE_TUPLES_KIND, Permission, Relation, Resource};
 use rust_service_template::todo::domain::{Todo, TodoFilter, TodoForCreate, TodoForUpdate};
 use rust_service_template::todo::service::TodoError;
 use uuid::Uuid;
@@ -158,6 +158,9 @@ async fn delete_removes_the_todo_and_its_tuple(cx: TestContext) {
     let todo = create_todo(&cx, &owner, list.id, "Dishes").await;
 
     cx.todos().delete(&owner, list.id, todo.id).await.expect("delete");
+    assert_eq!(cx.job_count(DELETE_TUPLES_KIND).await, 1);
+    cx.run_due_jobs().await;
+    assert_eq!(cx.job_count(DELETE_TUPLES_KIND).await, 0);
     let resource = Resource::Todo {
         id: todo.id,
         list_id: list.id,
@@ -169,6 +172,11 @@ async fn delete_removes_the_todo_and_its_tuple(cx: TestContext) {
     );
     let result = cx.todos().delete(&owner, list.id, todo.id).await;
     assert!(matches!(result, Err(TodoError::NotFound(_))), "{result:?}");
+    assert_eq!(
+        cx.job_count(DELETE_TUPLES_KIND).await,
+        0,
+        "a failed delete enqueues nothing"
+    );
 }
 
 async fn list_all_covers_shared_lists_and_filters(cx: TestContext) {

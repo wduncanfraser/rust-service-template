@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rust_service_template::core::authorization::{
-    AuthorizationFailure, AuthorizationService, CheckError, Permission, Relation, Resource, ResourceType, Tuple,
+    AuthorizationFailure, AuthorizationService, CheckError, DELETE_TUPLES_KIND, Permission, Relation, Resource,
+    ResourceType, Tuple,
 };
 use rust_service_template::core::service::Unexpected;
 use rust_service_template::todo::domain::TodoForCreate;
@@ -108,8 +109,8 @@ impl AuthorizationService for FailingWrites {
     async fn delete_tuples(&self, tuples: &[Tuple]) -> Result<(), AuthorizationFailure> {
         self.0.delete_tuples(tuples).await
     }
-    async fn delete_all_tuples_for(&self, resource: Resource) -> Result<(), AuthorizationFailure> {
-        self.0.delete_all_tuples_for(resource).await
+    async fn delete_all_tuples_for(&self, resource_type: ResourceType, id: Uuid) -> Result<(), AuthorizationFailure> {
+        self.0.delete_all_tuples_for(resource_type, id).await
     }
 }
 
@@ -245,6 +246,15 @@ async fn delete_removes_the_list_and_its_tuples(cx: TestContext) {
 
     let mut conn = cx.pool.acquire().await.expect("connection");
     assert!(repository::get(&mut conn, list.id).await.is_err(), "row deleted");
+    // The tuples go when the job committed with the delete runs.
+    let before = cx
+        .authorization
+        .check(&viewer, Permission::CanRead, Resource::TodoList(list.id))
+        .await;
+    assert!(before.is_ok(), "the viewer tuple stays until the job runs: {before:?}");
+    assert_eq!(cx.job_count(DELETE_TUPLES_KIND).await, 1);
+    cx.run_due_jobs().await;
+    assert_eq!(cx.job_count(DELETE_TUPLES_KIND).await, 0);
     for (who, resource) in [
         (&owner, Resource::TodoList(list.id)),
         (&viewer, Resource::TodoList(list.id)),
@@ -279,4 +289,12 @@ async fn delete_cleans_up_more_todos_than_one_write_allows(cx: TestContext) {
     cx.todo_lists().delete(&owner, list.id).await.expect("delete");
     let result = cx.todo_lists().get(&owner, list.id).await;
     assert!(matches!(result, Err(TodoListError::NotFound(_))), "{result:?}");
+    cx.run_due_jobs().await;
+    assert_eq!(cx.job_count(DELETE_TUPLES_KIND).await, 0, "the cleanup succeeded");
+    let readable = cx
+        .authorization
+        .list_resource_ids(&owner, Permission::CanRead, ResourceType::Todo)
+        .await
+        .expect("list");
+    assert_eq!(readable, Vec::<Uuid>::new(), "every parent_list link deleted");
 }

@@ -8,10 +8,11 @@ use uuid::Uuid;
 use super::domain::{TodoList, TodoListForCreate, TodoListForUpdate};
 use super::repository;
 use crate::core::authorization::{
-    AuthorizationFailure, AuthorizationService, CheckError, Forbidden, Permission, Relation, Resource, ResourceType,
-    Tuple,
+    AuthorizationFailure, AuthorizationService, CheckError, DELETE_TUPLES_KIND, DeleteTuplesJobHandler, Forbidden,
+    Permission, Relation, Resource, ResourceType, Tuple,
 };
 use crate::core::database::begin_read_snapshot;
+use crate::core::jobs;
 use crate::core::page::{Page, PageRequest};
 use crate::core::repository::RepositoryError;
 use crate::core::service::Unexpected;
@@ -149,9 +150,9 @@ impl TodoListService {
         Ok(list)
     }
 
-    /// Deletes a list, its todos (by cascade) and every tuple involving it: its `owner`, `editor` and
-    /// `viewer` relations and its todos' `parent_list` links. A tuple-cleanup failure rolls the row delete
-    /// back. Requires `can_delete`.
+    /// Deletes a list and its todos (by cascade), and enqueues a [`DeleteTuplesJobHandler`] in the same transaction that
+    /// deletes every tuple involving it after commit: its `owner`, `editor` and `viewer` relations and its todos'
+    /// `parent_list` links. Requires `can_delete`.
     ///
     /// # Errors
     ///
@@ -162,7 +163,12 @@ impl TodoListService {
         repository::delete(&mut tx, id)
             .await
             .map_err(|e| TodoListError::from_repository(e, id))?;
-        self.authorization.delete_all_tuples_for(Resource::TodoList(id)).await?;
+        jobs::enqueue(
+            &mut tx,
+            DELETE_TUPLES_KIND,
+            DeleteTuplesJobHandler::payload(Resource::TodoList(id)),
+        )
+        .await?;
         tx.commit().await?;
         Ok(())
     }

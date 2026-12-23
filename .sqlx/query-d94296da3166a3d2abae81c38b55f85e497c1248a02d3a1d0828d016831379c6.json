@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO job (kind, unique_key, max_attempts) VALUES ($1, $1, $2)\n                 ON CONFLICT (unique_key) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d94296da3166a3d2abae81c38b55f85e497c1248a02d3a1d0828d016831379c6"
+}
