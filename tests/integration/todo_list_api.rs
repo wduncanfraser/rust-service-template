@@ -343,6 +343,11 @@ async fn cors_allows_the_configured_hosts(cx: TestContext) {
     for origin in ["http://localhost:5173", "https://localhost:5173"] {
         let response = client.request(preflight(origin)).await;
         assert_eq!(response.header("access-control-allow-origin"), origin, "{response:?}");
+        assert_eq!(
+            response.header("access-control-allow-credentials"),
+            "true",
+            "{response:?}"
+        );
         assert!(
             response.header("access-control-allow-methods").contains("PUT"),
             "{response:?}"
@@ -350,4 +355,13 @@ async fn cors_allows_the_configured_hosts(cx: TestContext) {
     }
     let other = client.request(preflight("https://evil.example")).await;
     assert_eq!(other.header("access-control-allow-origin"), "", "{other:?}");
+
+    // A request from another origin is served, without CORS headers: the browser enforces CORS.
+    let request = Request::get("/health")
+        .header("origin", "https://evil.example")
+        .body(Body::empty())
+        .expect("request");
+    let response = client.request(request).await;
+    assert_eq!(response.status, 200, "{response:?}");
+    assert_eq!(response.header("access-control-allow-origin"), "", "{response:?}");
 }

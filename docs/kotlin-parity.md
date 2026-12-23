@@ -47,27 +47,26 @@ marks a deliberate difference.
 | Behavior | Rust | Kotlin | Resolution |
 |---|---|---|---|
 | Schema violations (missing field, wrong type, empty `name`, `pageSize` out of range) | 400, as in Go: the generated router's 422 is rewritten | 400 for missing fields and paging, 422 for an empty `name` | Undecided |
-| A body that is valid JSON but not an object (`[]`) | item `INVALID_FORMAT`, as in Go at pointer `""` | item `REQUEST_DESERIALIZATION_ERROR` at pointer `""` | No: kotlinx.serialization's message doesn't tell a wrong root type from broken JSON, and Kotlin doesn't read the library's message beyond the failing path |
-| Request from a disallowed CORS origin | served without CORS headers, as in Go | 403 | Planned: served without CORS headers |
-| OAuth client id or secret unset | starts, as Go does | fails at startup | Planned: fails at startup |
-| Postgres unreachable at startup | starts; connections open on first use | fails at startup (Go too) | Planned: start, and report not ready until Postgres answers |
+| A body that is valid JSON but not an object (`[]`) | item `INVALID_FORMAT` at pointer `""`, as in Go | item `REQUEST_DESERIALIZATION_ERROR` at pointer `""` | No: kotlinx.serialization's message doesn't tell a wrong root type from broken JSON, and Kotlin doesn't read the library's message beyond the failing path |
 
 Everything else at the HTTP edge matches Kotlin and Go: problem types, titles and details (not-found, forbidden,
 validation and server-error messages), `instance` as `urn:request:<X-Request-Id>`, malformed path ids as 404, paging
-defaults and bounds, a 401 Problem for any `/api/v1` or `/sessions` request without a session (checked before
-routing), a 405 Problem with an `Allow` header for a wrong method and a 404 Problem for an unknown path, the OAuth
-`state` cookie (cleared on every callback), a 401 for a callback without `code`, a mismatched state or a rejected
-code, a 502 when Discord is unavailable, `/sessions` without tokens, the Valkey key layout, and refresh within a day
-of expiry. `Allow` lists methods as each framework formats them (`GET,HEAD,POST` here, `GET, POST` in Kotlin and
-Go). So does the request body handling: a 415 Problem for a body that isn't JSON, a 413 Problem over
-`SERVER_MAX_BODY_BYTES` (1 MiB by default), with or without a Content-Length; and so do path ids (only the hyphenated
-form, any case), `name` lengths counted in characters, unset optional fields omitted from responses, and the incoming
-`X-Request-Id` rule (1–128 of `A-Z a-z 0-9 . _ + / = -`). `errors` holds the contract's error items with the same
-codes, pointers and details; the one difference is an unparsable query parameter, which Kotlin and Go name
-(`parameter: pageSize`) and Rust can't, because the generated router parses the query string as a whole: its item has
-the code `INVALID_FORMAT` and no source. The 413's `title` is the framework's
-status text: `Payload Too Large` here and in Kotlin, `Request Entity Too Large` in Go. Lock timeouts are 500s in all
-three.
+defaults and bounds, a 401 Problem for any `/api/v1` or `/sessions` request without a session (checked before routing),
+a 405 Problem with an `Allow` header for a wrong method and a 404 Problem for an unknown path, the OAuth `state` cookie
+(cleared on every callback), a 401 for a callback without `code`, a mismatched state or a rejected code, a 502 when
+Discord is unavailable, `/sessions` without tokens, the Valkey key layout, and refresh within a day of expiry. `Allow`
+lists methods as each framework formats them (`GET,HEAD,POST` here, `GET, POST` in Kotlin and Go). So does the request
+body handling: a 415 Problem for a body that isn't JSON, a 413 Problem over `SERVER_MAX_BODY_BYTES` (1 MiB by default),
+with or without a Content-Length; and so do path ids (only the hyphenated form, any case), `name` lengths counted in
+characters, unset optional fields omitted from responses, and the incoming `X-Request-Id` rule (1–128 of `A-Z a-z 0-9 .
+_ + / = -`). `errors` holds the contract's error items with the same codes, pointers and details; the one difference is
+an unparsable query parameter, which Kotlin and Go name (`parameter: pageSize`) and Rust can't, because the generated
+router parses the query string as a whole: its item has the code `INVALID_FORMAT` and no source. The 413's `title` is
+the framework's status text: `Payload Too Large` here and in Kotlin, `Request Entity Too Large` in Go. Lock timeouts are
+500s in all three. CORS allows the `http` and `https` origins of each `CORS_ALLOWEDHOSTS` entry, with credentials,
+refuses a wildcard at startup, and serves any other origin without `Access-Control-Allow-Origin` (tower-http still sends
+`Access-Control-Allow-Credentials: true`, which a browser ignores without an allowed origin). All three refuse to start
+without the OAuth client id and secret, and start while Postgres is down, with `/health` unready until it answers.
 
 The signed cookie is `<id>/<hex HMAC-SHA256>` in all three. Rust and Kotlin percent-encode the `/` as `%2F` and accept
 either form; Go sends and accepts only the plain `/`, so a Rust or Kotlin session doesn't work in Go.
@@ -134,7 +133,7 @@ These are deliberate. They don't change the API, but they change what an operato
 | Valkey spans | one per session-store method, named for its command (`GET`, `SET`, `DEL`, `ZRANGE`) | one per command (redisotel) | one per command (Lettuce) |
 | Trace propagation to OpenFGA and Discord | none | both (instrumented HTTP client) | Discord only |
 | Log correlation | `request_id` and `trace_id` on the server span, inside each line's `spans` list | top-level `request_id`, `trace_id`, `span_id` | `trace_id` via the MDC appender |
-| `/health` | Postgres and Valkey, cached 1 s; `{"status","details":{"postgres","valkey"}}` | same checks and cache, the health library's body | Cohort: pool, Valkey, thread deadlocks, Cohort's body |
+| `/health` | Postgres and Valkey, cached 1 s; `{"status","details":{"postgres","valkey"}}` | same checks and cache, the health library's body | Cohort: Postgres, Valkey, thread deadlocks, Cohort's body |
 | OTLP protocols | `http/protobuf` (default) and plaintext `grpc` | autoexport: both | autoconfigure: both |
 
 `OTEL_TRACES_EXPORTER` defaults to `none` in all three.
