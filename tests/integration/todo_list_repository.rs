@@ -23,6 +23,7 @@ pub fn tests() -> Vec<Test> {
         list_by_ids_pages_oldest_first,
         list_by_ids_with_no_ids_is_empty,
         read_snapshot_hides_concurrent_writes,
+        get_for_update_waits_for_the_lock_holder_to_commit,
         get_for_update_times_out_on_a_locked_row,
     ]
 }
@@ -177,6 +178,36 @@ async fn read_snapshot_hides_concurrent_writes(cx: TestContext) {
 
     assert_eq!((before.total_rows, after.total_rows), (1, 1));
     assert_eq!(after.data.len(), 1);
+}
+
+async fn get_for_update_waits_for_the_lock_holder_to_commit(cx: TestContext) {
+    let list = insert_list(&cx.pool, "before").await;
+    let mut holder = cx.pool.begin().await.expect("begin");
+    repository::get_for_update(&mut holder, list.id)
+        .await
+        .expect("first lock");
+
+    let pool = cx.pool.clone();
+    let waiter = tokio::spawn(async move {
+        let mut tx = pool.begin().await.expect("begin");
+        let locked = repository::get_for_update(&mut tx, list.id).await;
+        tx.rollback().await.expect("end");
+        locked
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!waiter.is_finished(), "the second lock waits while the first is held");
+
+    let renamed = TodoListForSave {
+        id: list.id,
+        name: "after".to_owned(),
+        description: None,
+        created_by_user_id: list.created_by_user_id.clone(),
+    };
+    repository::upsert(&mut holder, &renamed).await.expect("update");
+    holder.commit().await.expect("commit");
+
+    let locked = waiter.await.expect("waiter").expect("second lock");
+    assert_eq!(locked.name, "after", "the waiter reads the committed row");
 }
 
 async fn get_for_update_times_out_on_a_locked_row(cx: TestContext) {
