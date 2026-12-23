@@ -101,9 +101,8 @@ These don't change behavior:
 - **Service errors.** Rust returns one error enum per module; Kotlin uses `kotlin-result` with sealed error types, Go
   typed errors matched with `errors.As`. The cases are the same.
 - **OAuth client.** Rust calls Discord's token and identity endpoints with reqwest directly (the `oauth2` crate pins
-  an older reqwest); Kotlin uses Ktor's OAuth plugin, Go `golang.org/x/oauth2`. Rust's integration tests cover the
-  callback against a local stand-in for Discord; Kotlin's cover `/login` and state mismatches, and Go's cover
-  session refresh against a stand-in token endpoint.
+  an older reqwest); Kotlin uses Ktor's OAuth plugin, Go `golang.org/x/oauth2`. All three test the callback and session
+  refresh against a stand-in for Discord: a local server in Rust and Go, a mock-engine `HttpClient` in Kotlin.
 - **API handlers.** The generated traits follow the spec's tags, so `todo_list::api` implements `TodoListsApi`,
   including the operations on a list's todos, as Kotlin's `TodoListController` does. Those pass through to
   `todo::api`, where the todo logic lives, as in Go's `todo` package (Go combines per-package handlers by embedding,
