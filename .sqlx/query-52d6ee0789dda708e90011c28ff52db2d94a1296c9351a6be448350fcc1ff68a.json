@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM job WHERE id = $1 AND locked_until = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "52d6ee0789dda708e90011c28ff52db2d94a1296c9351a6be448350fcc1ff68a"
+}

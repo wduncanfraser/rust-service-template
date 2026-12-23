@@ -9,10 +9,11 @@ use uuid::Uuid;
 use super::domain::{Todo, TodoFilter, TodoForCreate, TodoForUpdate};
 use super::repository;
 use crate::core::authorization::{
-    AuthorizationFailure, AuthorizationService, CheckError, Forbidden, Permission, Relation, Resource, ResourceType,
-    Tuple,
+    AuthorizationFailure, AuthorizationService, CheckError, DELETE_TUPLES_KIND, DeleteTuplesJobHandler, Forbidden,
+    Permission, Relation, Resource, ResourceType, Tuple,
 };
 use crate::core::database::begin_read_snapshot;
+use crate::core::jobs;
 use crate::core::page::{Page, PageRequest};
 use crate::core::repository::RepositoryError;
 use crate::core::service::Unexpected;
@@ -194,10 +195,8 @@ impl TodoService {
         Ok(todo)
     }
 
-    /// Deletes a todo and its `parent_list` tuple in one transaction. Requires `can_delete`.
-    ///
-    /// This deletes the one tuple a todo has. If the model ever gives todos their own relations, switch to
-    /// [`AuthorizationService::delete_all_tuples_for`].
+    /// Deletes a todo, and enqueues a [`DeleteTuplesJobHandler`] in the same transaction that deletes its tuples after
+    /// commit. Requires `can_delete`.
     ///
     /// # Errors
     ///
@@ -214,7 +213,8 @@ impl TodoService {
         repository::delete(&mut tx, list_id, id)
             .await
             .map_err(|e| TodoError::from_repository(e, id))?;
-        self.authorization.delete_tuples(&[parent_link(id, list_id)]).await?;
+        let resource = Resource::Todo { id, list_id };
+        jobs::enqueue(&mut tx, DELETE_TUPLES_KIND, DeleteTuplesJobHandler::payload(resource)).await?;
         tx.commit().await?;
         Ok(())
     }

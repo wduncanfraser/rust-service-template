@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n                   kind,\n                   count(*) FILTER (WHERE attempts < max_attempts AND run_at <= now()\n                       AND (locked_until IS NULL OR locked_until < now())) AS \"due!\",\n                   count(*) FILTER (WHERE attempts >= max_attempts) AS \"dead!\",\n                   coalesce(extract(epoch FROM now() - min(run_at) FILTER (WHERE attempts < max_attempts\n                       AND run_at <= now() AND (locked_until IS NULL OR locked_until < now()))), 0)::float8\n                       AS \"lag_seconds!\"\n               FROM job\n               GROUP BY kind",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "due!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "dead!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "lag_seconds!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "f84fe98596d1cdc985e65f908088c351755840bffdb4afe4b0c7a64cbdf33be1"
+}

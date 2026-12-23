@@ -232,7 +232,7 @@ impl AuthorizationService for OpenFgaAuthorizationService {
         permission: Permission,
         resource_type: ResourceType,
     ) -> Result<Vec<Uuid>, AuthorizationFailure> {
-        let type_name = type_name(resource_type);
+        let type_name = resource_type.model_name();
         let span = tracing::info_span!("openfga.listObjects", otel.kind = "client", otel.status_code = tracing::field::Empty, openfga.type = type_name, openfga.relation = permission.relation());
         traced(span, async {
             let objects = self
@@ -283,21 +283,21 @@ impl AuthorizationService for OpenFgaAuthorizationService {
         .await
     }
 
-    /// Not atomic: reads the tuples, then deletes them in chunks of [`MAX_TUPLES_PER_WRITE`]. Services run it
-    /// inside the database transaction that deletes the row, but OpenFGA and Postgres are separate systems: a
-    /// failure before any chunk is deleted rolls the row delete back, while a failure after some chunks leaves
-    /// the resource partly cleaned up until the (idempotent) delete is retried.
-    async fn delete_all_tuples_for(&self, resource: Resource) -> Result<(), AuthorizationFailure> {
-        let span = tracing::info_span!("openfga.deleteAllTuplesFor", otel.kind = "client", otel.status_code = tracing::field::Empty, openfga.object = %object(resource));
+    /// Not atomic: reads the tuples, then deletes them in chunks of [`MAX_TUPLES_PER_WRITE`]. A failure after
+    /// some chunks leaves the resource partly cleaned up until it's retried; it's idempotent, and the
+    /// [`super::DeleteTuplesJobHandler`] job retries it.
+    async fn delete_all_tuples_for(&self, resource_type: ResourceType, id: Uuid) -> Result<(), AuthorizationFailure> {
+        let object = format!("{}:{id}", resource_type.model_name());
+        let span = tracing::info_span!("openfga.deleteAllTuplesFor", otel.kind = "client", otel.status_code = tracing::field::Empty, openfga.object = %object);
         traced(span, async {
             // First the links pointing at the resource (its todos' parent_list). This is the large set, and
             // none of it grants access to the resource itself.
-            if let Resource::TodoList(_) = resource {
+            if resource_type == ResourceType::TodoList {
                 let links = self
                     .read_all(ReadRequestTupleKey {
-                        user: object(resource),
+                        user: object.clone(),
                         relation: Relation::ParentList.name().to_owned(),
-                        object: format!("{}:", type_name(ResourceType::Todo)),
+                        object: format!("{}:", ResourceType::Todo.model_name()),
                     })
                     .await?;
                 self.delete_chunked(links).await?;
@@ -308,7 +308,7 @@ impl AuthorizationService for OpenFgaAuthorizationService {
                 .read_all(ReadRequestTupleKey {
                     user: String::new(),
                     relation: String::new(),
-                    object: object(resource),
+                    object,
                 })
                 .await?;
             self.delete_chunked(relations).await
@@ -354,15 +354,8 @@ async fn traced<T, E: Failure>(span: Span, future: impl Future<Output = Result<T
     result
 }
 
-fn type_name(resource_type: ResourceType) -> &'static str {
-    match resource_type {
-        ResourceType::TodoList => "todo_list",
-        ResourceType::Todo => "todo",
-    }
-}
-
 fn object(resource: Resource) -> String {
-    format!("{}:{}", type_name(resource.resource_type()), resource.id())
+    format!("{}:{}", resource.resource_type().model_name(), resource.id())
 }
 
 /// The OpenFGA user for `user_id`.

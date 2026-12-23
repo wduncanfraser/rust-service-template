@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE job\n             SET run_at = now() + make_interval(secs => $1::float8),\n                 locked_until = NULL,\n                 last_error = $2,\n                 attempts = CASE WHEN $3 THEN 0 ELSE attempts END\n             WHERE id = $4 AND locked_until = $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "Text",
+        "Bool",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b40d6cfc9ddb0f32b7d9d1319ccf4b8a3088b271a24c47c71cd172a1ab89a268"
+}

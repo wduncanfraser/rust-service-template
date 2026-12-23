@@ -2,7 +2,7 @@
 
 use axum::body::Body;
 use axum::http::{Method, Request};
-use rust_service_template::core::authorization::Relation;
+use rust_service_template::core::authorization::{DELETE_TUPLES_KIND, Relation};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -175,6 +175,11 @@ async fn unknown_and_malformed_ids_are_404(cx: TestContext) {
         .delete(&format!("{LISTS}/{unknown}"))
         .await
         .assert_problem(404, "not-found");
+    assert_eq!(
+        cx.job_count(DELETE_TUPLES_KIND).await,
+        0,
+        "a failed delete enqueues nothing"
+    );
 }
 
 async fn another_users_list_is_404(cx: TestContext) {
