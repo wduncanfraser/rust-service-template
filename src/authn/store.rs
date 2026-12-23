@@ -1,4 +1,4 @@
-//! Sessions in Valkey.
+//! Sessions in Redis.
 
 use chrono::Utc;
 use redis::AsyncCommands;
@@ -10,15 +10,14 @@ use super::session::UserSession;
 #[derive(Debug, thiserror::Error)]
 pub enum SessionStoreError {
     #[error("session store request failed")]
-    Valkey(#[from] redis::RedisError),
+    Redis(#[from] redis::RedisError),
     #[error("stored session is malformed")]
     Decode(#[from] serde_json::Error),
 }
 
-/// Keeps sessions in Valkey.
+/// Keeps sessions in Redis.
 ///
-/// Each method is one client span, named for its main command, with `db.system.name = "redis"`: OpenTelemetry's
-/// name for the protocol Valkey speaks.
+/// Each method is one client span, named for its main command, with `db.system.name = "redis"`.
 ///
 /// Each session is stored at `session:<id>`, expiring with its token, and indexed per user in the sorted set
 /// `user:<user-id>:sessions`, scored by expiry in epoch milliseconds, so a user's live sessions can be listed.
@@ -43,7 +42,7 @@ impl SessionStore {
     ///
     /// # Errors
     ///
-    /// Fails if Valkey does.
+    /// Fails if Redis does.
     #[tracing::instrument(
         name = "SET",
         skip_all,
@@ -73,7 +72,7 @@ impl SessionStore {
     ///
     /// # Errors
     ///
-    /// Fails if Valkey does or the stored value can't be decoded.
+    /// Fails if Redis does or the stored value can't be decoded.
     #[tracing::instrument(
         name = "GET",
         skip_all,
@@ -88,7 +87,7 @@ impl SessionStore {
     ///
     /// # Errors
     ///
-    /// Fails if Valkey does.
+    /// Fails if Redis does.
     #[tracing::instrument(
         name = "DEL",
         skip_all,
@@ -113,7 +112,7 @@ impl SessionStore {
     ///
     /// # Errors
     ///
-    /// Fails if Valkey does or a stored value can't be decoded.
+    /// Fails if Redis does or a stored value can't be decoded.
     #[tracing::instrument(
         name = "ZRANGE",
         skip_all,

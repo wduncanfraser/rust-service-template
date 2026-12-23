@@ -53,7 +53,7 @@ validation and server-error messages), `instance` as `urn:request:<X-Request-Id>
 defaults and bounds, a 401 Problem for any `/api/v1` or `/sessions` request without a session (checked before routing),
 a 405 Problem with an `Allow` header for a wrong method and a 404 Problem for an unknown path, the OAuth `state` cookie
 (cleared on every callback), a 401 for a callback without `code`, a mismatched state or a rejected code, a 502 when
-Discord is unavailable, `/sessions` without tokens, the Valkey key layout, and refresh within a day of expiry. `Allow`
+Discord is unavailable, `/sessions` without tokens, the Redis key layout, and refresh within a day of expiry. `Allow`
 lists methods as each framework formats them (`GET,HEAD,POST` here, `GET, POST` in Kotlin and Go). So does the request
 body handling: a 415 Problem for a body that isn't JSON, a 413 Problem over `SERVER_MAX_BODY_BYTES` (1 MiB by default),
 with or without a Content-Length; and so do path ids (only the hyphenated form, any case), `name` lengths counted in
@@ -65,7 +65,7 @@ the framework's status text: `Payload Too Large` here and in Kotlin, `Request En
 500s in all three. CORS allows the `http` and `https` origins of each `CORS_ALLOWEDHOSTS` entry, with credentials,
 refuses a wildcard at startup, and serves any other origin without `Access-Control-Allow-Origin` (tower-http still sends
 `Access-Control-Allow-Credentials: true`, which a browser ignores without an allowed origin). All three refuse to start
-without the OAuth client id and secret, and start while Postgres, Valkey or OpenFGA is down, with `/health` unready
+without the OAuth client id and secret, and start while Postgres, Redis or OpenFGA is down, with `/health` unready
 until all three answer (the OpenFGA store and model are resolved on first use, and kept).
 
 The signed cookie is `<id>/<hex HMAC-SHA256>` in all three. Rust and Kotlin percent-encode the `/` as `%2F` and accept
@@ -129,10 +129,10 @@ These are deliberate. They don't change the API, but they change what an operato
 | DB metrics | `db_client_operation_duration_seconds` from the repository spans; pool `db_client_connection_count`/`_max` | `db_client_operation_duration_seconds` (otelpgx), `pgxpool_*` | R2DBC pool gauges |
 | Runtime metrics | semconv `process_*` (Linux only) and `tokio_*`, from third-party OpenTelemetry instrumentation crates | Go runtime and Prometheus process collectors | JVM binders |
 | Postgres spans | one per repository function (`SELECT todo_list`), hand-instrumented: sqlx has no OpenTelemetry instrumentation | one per query (otelpgx) | one per query (R2DBC) |
-| Valkey spans | one per session-store method, named for its command (`GET`, `SET`, `DEL`, `ZRANGE`) | one per command (redisotel) | one per command (Lettuce) |
+| Redis spans | one per session-store method, named for its command (`GET`, `SET`, `DEL`, `ZRANGE`) | one per command (redisotel) | one per command (Lettuce) |
 | Trace propagation to OpenFGA and Discord | none | both (instrumented HTTP client) | Discord only |
 | Log correlation | `request_id` and `trace_id` on the server span, inside each line's `spans` list | top-level `request_id`, `trace_id`, `span_id` | `trace_id` via the MDC appender |
-| `/health` | Postgres, Valkey and OpenFGA, cached 1 s; `{"status","details":{"postgres","valkey","openfga"}}` | same checks and cache, the health library's body | Cohort: Postgres, Valkey, OpenFGA, thread deadlocks, Cohort's body |
+| `/health` | Postgres, Redis and OpenFGA, cached 1 s; `{"status","details":{"postgres","redis","openfga"}}` | same checks and cache, the health library's body | Cohort: Postgres, Redis, OpenFGA, thread deadlocks, Cohort's body |
 | OTLP protocols | `http/protobuf` (default) and plaintext `grpc` | autoexport: both | autoconfigure: both |
 
 `OTEL_TRACES_EXPORTER` defaults to `none` in all three.

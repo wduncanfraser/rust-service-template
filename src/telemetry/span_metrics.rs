@@ -26,7 +26,7 @@ impl SpanMetricsLayer {
             duration: super::metrics::duration_histogram(
                 meter,
                 "db.client.operation.duration",
-                "Duration of database client operations (Postgres and Valkey).",
+                "Duration of database client operations (Postgres and Redis).",
             ),
         }
     }

@@ -47,21 +47,21 @@ macro_rules! tests {
 }
 pub(crate) use tests;
 
-/// What a test works with: its own database, and the shared OpenFGA store and Valkey.
+/// What a test works with: its own database, and the shared OpenFGA store and Redis.
 ///
-/// Tests share the store and Valkey, so they use fresh ids (and [`user`]s) rather than expecting them empty.
+/// Tests share the store and Redis, so they use fresh ids (and [`user`]s) rather than expecting them empty.
 pub struct TestContext {
     /// Connects to the test's own database as the application role, `todo`.
     pub pool: PgPool,
     pub authorization: Arc<dyn AuthorizationService>,
     openfga: OpenFgaAuthorizationService,
-    valkey: ConnectionManager,
+    redis: ConnectionManager,
     discord: DiscordEndpoints,
 }
 
 impl TestContext {
     pub fn sessions(&self) -> SessionStore {
-        SessionStore::new(self.valkey.clone())
+        SessionStore::new(self.redis.clone())
     }
 
     /// The whole application router, on this context's dependencies.
@@ -96,7 +96,7 @@ impl TestContext {
             todo_lists: TodoListsHandler::new(self.todo_lists(), self.todos()),
             todos: TodosHandler::new(self.todos()),
             authenticator: Authenticator::new(&config.authentication, self.sessions(), provider),
-            monitoring: Monitoring::new(metrics, health_pool, self.valkey.clone(), self.openfga.clone()),
+            monitoring: Monitoring::new(metrics, health_pool, self.redis.clone(), self.openfga.clone()),
             cors: config.cors,
             max_body_bytes: config.server.max_body_bytes,
         })
@@ -136,7 +136,7 @@ pub struct TestEnv {
     postgres: ContainerAsync<Postgres>,
     openfga_container: ContainerAsync<GenericImage>,
     valkey_container: ContainerAsync<GenericImage>,
-    valkey: ConnectionManager,
+    redis: ConnectionManager,
     discord: DiscordEndpoints,
     admin: PgPool,
     host: String,
@@ -153,7 +153,7 @@ impl TestEnv {
     /// for Discord's OAuth endpoints.
     pub async fn start() -> Self {
         let network = format!("rst-it-{}", Uuid::new_v4().simple());
-        let ((postgres, admin, host, port), (openfga_container, openfga), (valkey_container, valkey), discord) = tokio::join!(
+        let ((postgres, admin, host, port), (openfga_container, openfga), (valkey_container, redis), discord) = tokio::join!(
             start_postgres(&network),
             start_openfga(&network),
             start_valkey(),
@@ -163,7 +163,7 @@ impl TestEnv {
             postgres,
             openfga_container,
             valkey_container,
-            valkey,
+            redis,
             discord,
             admin,
             host,
@@ -193,7 +193,7 @@ impl TestEnv {
             pool,
             authorization: Arc::new(self.openfga.clone()),
             openfga: self.openfga.clone(),
-            valkey: self.valkey.clone(),
+            redis: self.redis.clone(),
             discord: self.discord.clone(),
         }
     }
