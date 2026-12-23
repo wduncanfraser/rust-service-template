@@ -5,7 +5,8 @@ use std::num::NonZeroU32;
 use todo_api::types::PaginationMetadata;
 
 use crate::core::page::{Page, PageRequest};
-use crate::http::problem::Problem;
+use crate::core::validation::Code;
+use crate::http::problem::{ErrorItem, Problem, Source};
 
 /// The page size when `pageSize` is absent.
 pub const DEFAULT_PAGE_SIZE: u32 = 20;
@@ -17,19 +18,30 @@ pub const MAX_PAGE_SIZE: u32 = 100;
 ///
 /// # Errors
 ///
-/// A 400 if either value is out of range.
+/// A contract-violation 400 naming each parameter that is out of range.
 pub fn page_request(page_size: Option<i64>, page: Option<i64>) -> Result<PageRequest, Problem> {
     let page_size = page_size.unwrap_or(i64::from(DEFAULT_PAGE_SIZE));
-    let page_size = u32::try_from(page_size)
-        .ok()
-        .filter(|size| *size <= MAX_PAGE_SIZE)
-        .and_then(NonZeroU32::new)
-        .ok_or_else(|| Problem::bad_request(format!("pageSize must be between 1 and {MAX_PAGE_SIZE}")))?;
-    let page = u32::try_from(page.unwrap_or(1))
-        .ok()
-        .and_then(NonZeroU32::new)
-        .ok_or_else(|| Problem::bad_request("page must be at least 1"))?;
-    Ok(PageRequest { page, page_size })
+    let page = page.unwrap_or(1);
+    let mut errors = Vec::new();
+    if page_size < 1 {
+        errors.push(parameter_error("pageSize", Code::ValueTooSmall));
+    } else if page_size > i64::from(MAX_PAGE_SIZE) {
+        errors.push(parameter_error("pageSize", Code::ValueTooLarge));
+    }
+    if page < 1 {
+        errors.push(parameter_error("page", Code::ValueTooSmall));
+    }
+    match (
+        u32::try_from(page_size).ok().and_then(NonZeroU32::new),
+        u32::try_from(page).ok().and_then(NonZeroU32::new),
+    ) {
+        (Some(page_size), Some(page)) if errors.is_empty() => Ok(PageRequest { page, page_size }),
+        _ => Err(Problem::contract_violation(errors)),
+    }
+}
+
+fn parameter_error(name: &str, code: Code) -> ErrorItem {
+    ErrorItem::contract(Source::Parameter(name.to_owned()), code)
 }
 
 /// A page's metadata, for the response.
@@ -64,6 +76,14 @@ mod tests {
         ] {
             assert!(page_request(size, page).is_err(), "{size:?} {page:?}");
         }
+        let both = page_request(Some(0), Some(0)).expect_err("both out of range");
+        assert_eq!(
+            both.errors.expect("items"),
+            [
+                parameter_error("pageSize", Code::ValueTooSmall),
+                parameter_error("page", Code::ValueTooSmall)
+            ]
+        );
         assert!(page_request(Some(100), Some(3)).is_ok());
     }
 }

@@ -78,8 +78,8 @@ async fn create_rejects_invalid_input(cx: TestContext) {
         panic!("expected Invalid");
     };
     assert_eq!(
-        errors.by_field().keys().copied().collect::<Vec<_>>(),
-        ["description", "name"]
+        errors.errors().iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+        ["name", "description"]
     );
     let lists = cx.todo_lists().list(&owner, page(1, 20)).await.expect("list");
     assert_eq!(lists.total_rows, 0);
