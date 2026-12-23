@@ -5,16 +5,8 @@ use std::time::Duration;
 
 use sqlx::PgConnection;
 
-use super::{Key, Response};
+use super::{Key, Response, StoredKey};
 use crate::core::repository::{RepositoryError, RepositoryResult};
-
-/// A key's row as a retry finds it: the first request's fingerprint, and the response to replay (`None` for a row no
-/// create finished).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StoredKey {
-    pub fingerprint: String,
-    pub response: Option<Response>,
-}
 
 /// Inserts `key`'s row, or takes over a row of the same key older than `ttl`. Run it in the create's transaction: the
 /// row is then locked until that ends, and a concurrent request with the same key waits here for it.
@@ -29,7 +21,7 @@ pub struct StoredKey {
     skip_all,
     fields(otel.kind = "client", db.system.name = "postgresql", db.operation.name = "INSERT", db.collection.name = "idempotency_key")
 )]
-pub async fn claim(conn: &mut PgConnection, key: &Key, ttl: Duration) -> RepositoryResult<bool> {
+pub(super) async fn claim(conn: &mut PgConnection, key: &Key, ttl: Duration) -> RepositoryResult<bool> {
     let result = sqlx::query!(
         "INSERT INTO idempotency_key (user_id, key, fingerprint) VALUES ($1, $2, $3)
          ON CONFLICT (user_id, key) DO UPDATE
@@ -55,7 +47,7 @@ pub async fn claim(conn: &mut PgConnection, key: &Key, ttl: Duration) -> Reposit
     skip_all,
     fields(otel.kind = "client", db.system.name = "postgresql", db.operation.name = "SELECT", db.collection.name = "idempotency_key")
 )]
-pub async fn get(conn: &mut PgConnection, key: &Key) -> RepositoryResult<StoredKey> {
+pub(super) async fn get(conn: &mut PgConnection, key: &Key) -> RepositoryResult<StoredKey> {
     let row = sqlx::query!(
         "SELECT fingerprint, response_status, response_body FROM idempotency_key WHERE user_id = $1 AND key = $2",
         key.user_id,
@@ -87,7 +79,7 @@ pub async fn get(conn: &mut PgConnection, key: &Key) -> RepositoryResult<StoredK
     skip_all,
     fields(otel.kind = "client", db.system.name = "postgresql", db.operation.name = "UPDATE", db.collection.name = "idempotency_key")
 )]
-pub async fn complete(conn: &mut PgConnection, key: &Key, response: &Response) -> RepositoryResult<()> {
+pub(super) async fn complete(conn: &mut PgConnection, key: &Key, response: &Response) -> RepositoryResult<()> {
     sqlx::query!(
         "UPDATE idempotency_key SET response_status = $3, response_body = $4 WHERE user_id = $1 AND key = $2",
         key.user_id,
@@ -112,7 +104,7 @@ pub async fn complete(conn: &mut PgConnection, key: &Key, response: &Response) -
     skip_all,
     fields(otel.kind = "client", db.system.name = "postgresql", db.operation.name = "DELETE", db.collection.name = "idempotency_key")
 )]
-pub async fn purge_expired(conn: &mut PgConnection, ttl: Duration) -> RepositoryResult<u64> {
+pub(super) async fn purge_expired(conn: &mut PgConnection, ttl: Duration) -> RepositoryResult<u64> {
     let result = sqlx::query!(
         "DELETE FROM idempotency_key WHERE created_at <= now() - make_interval(secs => $1::float8)",
         ttl.as_secs_f64(),

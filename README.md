@@ -327,8 +327,8 @@ for each create and the same value on each retry of it.
 - **Order.** Validation and the authorization check run before the key is looked at, as for any create, so a retry after
   the user lost access to the list is a 404, not a replay.
 
-A service makes a create idempotent by calling `Idempotency::claim` at the start of its transaction (a stored response
-to replay ends it there) and `Idempotency::complete` once it has created the value. Its handler builds the
+A service makes a create idempotent by running it through `Idempotency::run` inside its transaction, which replays a
+stored response or runs the create and stores its response. Its handler builds the
 `idempotency::Request` from the header (`http::idempotency::request`) and turns a replay back into its response
 (`http::idempotency::replayed`).
 

@@ -143,26 +143,23 @@ impl TodoListService {
     ) -> Result<Outcome<TodoList>, TodoListError> {
         input.validate()?;
         let mut tx = self.pool.begin().await?;
-        if let Some(request) = idempotent
-            && let Some(replay) = self.idempotency.claim(&mut tx, &request.key).await?
-        {
-            tx.commit().await?;
-            return Ok(Outcome::Replayed(replay));
-        }
-        let list = repository::upsert(&mut tx, &input.into_save(user_id))
-            .await
-            .map_err(Unexpected::from)?;
-        let owner = Tuple::User {
-            user_id: user_id.to_owned(),
-            relation: Relation::Owner,
-            resource: Resource::TodoList(list.id),
-        };
-        self.authorization.write_tuples(&[owner]).await?;
-        if let Some(request) = idempotent {
-            self.idempotency.complete(&mut tx, request, &list).await?;
-        }
+        let outcome = self
+            .idempotency
+            .run(&mut tx, idempotent, async |tx| -> Result<TodoList, TodoListError> {
+                let list = repository::upsert(tx, &input.into_save(user_id))
+                    .await
+                    .map_err(Unexpected::from)?;
+                let owner = Tuple::User {
+                    user_id: user_id.to_owned(),
+                    relation: Relation::Owner,
+                    resource: Resource::TodoList(list.id),
+                };
+                self.authorization.write_tuples(&[owner]).await?;
+                Ok(list)
+            })
+            .await?;
         tx.commit().await?;
-        Ok(Outcome::Created(list))
+        Ok(outcome)
     }
 
     /// Renames a list or changes its description. Requires `can_write`.

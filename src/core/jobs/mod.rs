@@ -7,13 +7,18 @@
 //! (`now()`), so replicas with skewed clocks agree on what's due.
 
 mod purge;
+mod repository;
 mod worker;
 
 use std::fmt;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::core::service::Unexpected;
 
 pub use purge::{PURGE_KIND, PurgeJobHandler};
 pub use worker::{RunningWorkers, Worker};
@@ -66,6 +71,29 @@ impl Kind {
     }
 }
 
+/// A job a worker has claimed. `locked_until` is its lease, and also identifies this claim: a worker that finishes
+/// after its lease passed, and another worker reclaimed the job, can't then delete or reschedule it.
+#[derive(Debug)]
+struct ClaimedJob {
+    id: Uuid,
+    kind: String,
+    payload: serde_json::Value,
+    attempts: i32,
+    max_attempts: i32,
+    locked_until: Option<DateTime<Utc>>,
+}
+
+/// The queue's state for one kind.
+#[derive(Debug, Clone, Default)]
+struct KindStats {
+    kind: String,
+    /// Jobs due and waiting for a worker.
+    due: i64,
+    dead: i64,
+    /// How long the oldest due job has waited past its `run_at`; 0 when none is due.
+    lag_seconds: f64,
+}
+
 /// Why a job failed. It's retried later.
 pub type JobError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -89,22 +117,15 @@ pub trait JobHandler: Send + Sync + fmt::Debug {
     async fn handle(&self, payload: serde_json::Value) -> Result<(), JobError>;
 }
 
-/// Adds a job of `kind` with `payload`. Pass the caller's transaction (`&mut *tx`): the job then exists only if that
-/// transaction commits.
+/// Adds a job of `kind` with `payload`, for its handler. Pass the caller's transaction (`&mut *tx`): the job then
+/// exists only if that transaction commits, so a change is never saved without its follow-up. This is how services
+/// use the queue; the rest of it is internal to this module.
 ///
 /// # Errors
 ///
-/// Fails if the insert fails.
-pub async fn enqueue(conn: &mut PgConnection, kind: Kind, payload: serde_json::Value) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "INSERT INTO job (kind, payload, max_attempts) VALUES ($1, $2, $3)",
-        kind.name,
-        payload,
-        kind.max_attempts,
-    )
-    .execute(conn)
-    .await
-    .map(drop)
+/// `Unexpected` if the job couldn't be stored.
+pub async fn enqueue(conn: &mut PgConnection, kind: Kind, payload: serde_json::Value) -> Result<(), Unexpected> {
+    Ok(repository::enqueue(conn, kind, payload).await?)
 }
 
 /// The delay before retrying a job that has failed `attempts` times: 2^attempts seconds, at most an hour, scaled by
