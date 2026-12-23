@@ -2,11 +2,11 @@
 //! and the same request gets the first response again. The key is stored in the create's own transaction, so it
 //! commits or rolls back with what was created.
 //!
-//! A service calls [`Idempotency::claim`] at the start of its transaction and, if that finds nothing to replay,
-//! [`Idempotency::complete`] once it has created the value.
+//! A service runs its create through [`Idempotency::run`] inside its transaction. The key's row and its queries are
+//! internal to this module.
 
 mod purge;
-pub mod repository;
+mod repository;
 
 use std::time::Duration;
 
@@ -46,6 +46,14 @@ pub fn fingerprint(method: &str, path: &str, body: &[u8]) -> String {
 pub struct Response {
     pub status: u16,
     pub body: String,
+}
+
+/// A key as a retry finds it: the first request's fingerprint, and the response to replay (`None` for a row no
+/// create finished).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StoredKey {
+    fingerprint: String,
+    response: Option<Response>,
 }
 
 /// What makes a create idempotent: the key, and the response to store for it. `encode` renders the created value as
@@ -93,7 +101,7 @@ impl From<RepositoryError> for IdempotencyError {
     }
 }
 
-/// Runs creates idempotently, with their keys in the `idempotency_key` table ([`repository`]).
+/// Runs creates idempotently, with their keys in the `idempotency_key` table.
 #[derive(Debug, Clone)]
 pub struct Idempotency {
     ttl: Duration,
@@ -106,6 +114,35 @@ impl Idempotency {
         Self { ttl }
     }
 
+    /// Runs `create` in `tx`, the caller's transaction, unless `request`'s key was used before. With no `request` it
+    /// just runs `create`. The caller commits `tx` whatever the outcome: the key's row commits or rolls back with what
+    /// was created, so a failed create stores nothing and its key can be retried.
+    ///
+    /// A concurrent request with the same key waits for this transaction, then replays its response.
+    ///
+    /// Returns [`Outcome::Created`], or [`Outcome::Replayed`] for a key used before with the same request.
+    ///
+    /// # Errors
+    ///
+    /// `create`'s error, or [`IdempotencyError`] converted to `E`: `KeyReused` for a key used before with a different
+    /// request, or `Unexpected`.
+    pub async fn run<T, E: From<IdempotencyError>>(
+        &self,
+        tx: &mut PgConnection,
+        request: Option<&Request<T>>,
+        create: impl AsyncFnOnce(&mut PgConnection) -> Result<T, E>,
+    ) -> Result<Outcome<T>, E> {
+        let Some(request) = request else {
+            return Ok(Outcome::Created(create(tx).await?));
+        };
+        if let Some(replay) = self.claim(tx, &request.key).await? {
+            return Ok(Outcome::Replayed(replay));
+        }
+        let value = create(&mut *tx).await?;
+        self.complete(tx, request, &value).await?;
+        Ok(Outcome::Created(value))
+    }
+
     /// Claims `key` in `tx`, the create's transaction: inserts its row, or takes over a row of the same key older
     /// than the TTL. The row is then locked until `tx` ends, and a concurrent request with the same key waits here
     /// for it.
@@ -116,7 +153,7 @@ impl Idempotency {
     /// # Errors
     ///
     /// `KeyReused` for a key used before with a different request, or `Unexpected`.
-    pub async fn claim(&self, tx: &mut PgConnection, key: &Key) -> Result<Option<Response>, IdempotencyError> {
+    async fn claim(&self, tx: &mut PgConnection, key: &Key) -> Result<Option<Response>, IdempotencyError> {
         if repository::claim(tx, key, self.ttl).await? {
             return Ok(None);
         }
@@ -134,7 +171,7 @@ impl Idempotency {
     /// # Errors
     ///
     /// `Unexpected` if encoding or the update fails.
-    pub async fn complete<T>(
+    async fn complete<T>(
         &self,
         tx: &mut PgConnection,
         request: &Request<T>,
