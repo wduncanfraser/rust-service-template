@@ -347,14 +347,14 @@ Every error is RFC 9457 Problem Details (`application/problem+json`): `type`, `t
 
 | Status | `type` (under `https://example.com/errors/`) | When |
 |---|---|---|
-| 400 | `bad-request` | The request breaks the spec: malformed JSON, an unparsable parameter, a missing field, a wrong type, an empty `name`, a `pageSize` outside 1–100 |
+| 400 | `bad-request` | The request breaks the spec: malformed JSON, an unparsable parameter, a missing field, a wrong type, a name that's empty or over 255 characters, an empty description, a `pageSize` outside 1–100 |
 | 401 | `unauthorized` | No valid session (`Authentication required`), or sign-in failed (`/callback`) |
 | 403 | `forbidden` | The user can read the resource but lacks the permission: `Forbidden: missing 'can_write' on listId=<id>` |
 | 404 | `not-found` | The resource doesn't exist, the user can't read it, or the id isn't a hyphenated UUID (any case): `Todo list not found: listId=<id>` |
 | 405 | `bad-request` | The path doesn't define the method; the `Allow` header lists the ones it does |
 | 413 | `bad-request` | The body is over `SERVER_MAX_BODY_BYTES`, whether or not it declares its length |
 | 415 | `bad-request` | The body isn't `application/json` |
-| 422 | `unprocessable-entity` | The service's own rules: a name over 255 characters, an empty description |
+| 422 | `unprocessable-entity` | A rule the spec can't express, such as uniqueness or a date relative to now. The template has none yet: its field rules are in the spec, and the services check them again for callers that bypass HTTP |
 | 500 | `server-error` | Anything unexpected, panics included. The cause is logged, never returned. |
 | 502 | `bad-gateway` | Discord couldn't be reached or failed during sign-in (`/callback`) |
 
@@ -365,13 +365,16 @@ Requests are checked against the spec by the generated router before any handler
 and names its source: `pointer` (an RFC 6901 JSON Pointer into the request body; `""` is the whole body), `parameter` or
 `header`. The `ErrorItem` schema in the contract lists the codes. A 400's `detail` is `The request doesn't match the API
 specification` and its items have a fixed `detail` per code, in the service's own words: the router's message is logged,
-never returned. A 422's items carry the rule's own message:
+never returned. A 422's items carry the rule's own message.
 
 ```json
-{"type": "https://example.com/errors/unprocessable-entity", "title": "Unprocessable Entity", "status": 422,
- "detail": "Request validation failed", "instance": "urn:request:…",
- "errors": [{"pointer": "/name", "code": "INVALID_SIZE", "detail": "Must have at most 255 characters."}]}
+{"type": "https://example.com/errors/bad-request", "title": "Bad Request", "status": 400,
+ "detail": "The request doesn't match the API specification", "instance": "urn:request:…",
+ "errors": [{"pointer": "/name", "code": "INVALID_SIZE", "detail": "Does not meet the length constraint."}]}
 ```
+
+An empty description is the exception: the generated validator checks a nullable string as either a string or null,
+and reports only that neither matched, so its item is `GENERIC_VALIDATION_ERROR` (`Is invalid.`).
 
 A request to `/api/v1` or `/sessions` without a valid session gets a 401, checked before the route, so an unknown path
 or wrong method is a 401 too. A frontend sends the user to `/login` itself; a redirect would take its `fetch` into

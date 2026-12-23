@@ -69,6 +69,7 @@ export type TodoListId = string;
 /**
  * The name of the Todo.
  * @minLength 1
+ * @maxLength 255
  */
 export type TodoName = string;
 
@@ -112,11 +113,13 @@ export interface PaginationMetadata {
 /**
  * The name of the Todo list.
  * @minLength 1
+ * @maxLength 255
  */
 export type TodoListName = string;
 
 /**
  * An optional description of the Todo list.
+ * @minLength 1
  */
 export type TodoListDescription = string;
 
@@ -135,6 +138,7 @@ export interface TodoListResponse {
 
 /**
  * An optional description of the Todo list. `null` is the same as leaving it out.
+ * @minLength 1
  * @nullable
  */
 export type NullableTodoListDescription = string | null;
