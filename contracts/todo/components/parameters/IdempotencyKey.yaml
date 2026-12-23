@@ -1,0 +1,13 @@
+---
+name: Idempotency-Key
+in: header
+required: false
+description: >-
+  Makes the create safe to retry. The first request with a key creates the resource; a retry with the same key and
+  the same body (byte for byte) gets the first response again and creates nothing. Reusing a key with a different
+  body, or on another endpoint, is a 422 with the `IDEMPOTENCY_KEY_REUSED` code. Keys are scoped to the user and
+  remembered for 24 hours by default. A request that fails isn't remembered, so it can be retried with the same key.
+schema:
+  type: string
+  minLength: 1
+  maxLength: 255

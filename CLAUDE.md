@@ -119,7 +119,8 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
 
 - Middleware, outermost first: request id → `CatchPanicLayer` (500 problem) → access log → CORS → routes. Under
   `/api/v1`: `require_session` (401 Problem) → `limit_body` (413 Problem, `SERVER_MAX_BODY_BYTES`) →
-  `contract::rewrite_rejections` → generated router → the feature modules' handlers.
+  `idempotency::fingerprint_requests` (for a request with an `Idempotency-Key`) → `contract::rewrite_rejections` →
+  generated router → the feature modules' handlers.
 - The generated traits follow the spec's tags, and Rust can't split one trait's `impl` across modules.
   `todo_list::api::TodoListsHandler` implements `TodoListsApi`, which includes the operations on a list's todos (tag
   `todo-lists`); those are one-line calls into `todo::api` (`create_in_list`, ...), which holds the todo logic.
@@ -167,6 +168,20 @@ row, rescheduled after each run). The started worker samples the queue into the 
 gauges. `main.rs` starts the workers next to the server and stops them on shutdown; `JOBS_WORKERS=0` runs none.
 Integration tests run jobs with `cx.run_due_jobs()` and count them with `cx.job_count(kind)`. Semantics are in the
 README's Background jobs section.
+
+### Idempotency keys (`core::idempotency`)
+
+The two creates take an optional `Idempotency-Key` header, which the generated router passes to the handler. The
+handler builds an `Option<idempotency::Request<T>>` from the optional key with
+`idempotency_key.map(|key| http::idempotency::request(&user, key, encode)).transpose()?`
+(the fingerprint comes from `fingerprint_requests`; `encode` renders the created value as its contract body) and passes
+it to the service's `create`, which returns an `Outcome`: `Created(value)`, or `Replayed(response)`, which the handler
+turns back into the contract type with `http::idempotency::replayed`. The service calls `Idempotency::claim` at the
+start of its transaction and returns the replay if there is one, then `Idempotency::complete` before commit, so the key
+row (`idempotency_key`, queried by `core::idempotency::repository`) commits with the resource. A key reused with a
+different fingerprint is `IdempotencyError::KeyReused` → the service's `IdempotencyKeyReused` →
+`Problem::idempotency_key_reused` (a 422 with a `header` error item). Expiry is `IDEMPOTENCY_TTL`;
+`idempotency::PurgeJobHandler` (`idempotency.purge_expired`) deletes expired rows. Semantics are in the README's Idempotency keys section.
 
 ### Testing
 

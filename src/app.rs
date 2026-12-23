@@ -15,8 +15,10 @@ use crate::authn::{Authenticator, DiscordEndpoints, DiscordProvider, SessionStor
 use crate::config::{self, Config};
 use crate::core::authorization::{DeleteTuplesJobHandler, OpenFgaAuthorizationService, OpenFgaSetupError};
 use crate::core::database;
+use crate::core::idempotency::{self, Idempotency};
 use crate::core::jobs::Worker;
 use crate::http::contract::rewrite_rejections;
+use crate::http::idempotency::fingerprint_requests;
 use crate::http::middleware::{access_log, limit_body, panic_response, request_id};
 use crate::http::problem::{Problem, types};
 use crate::http::swagger;
@@ -80,14 +82,18 @@ impl AppState {
             pool.clone(),
             &config.jobs,
             metrics.meter(),
-            vec![Arc::new(DeleteTuplesJobHandler::new(authorization.clone()))],
+            vec![
+                Arc::new(DeleteTuplesJobHandler::new(authorization.clone())),
+                Arc::new(idempotency::PurgeJobHandler::new(pool.clone(), config.idempotency.ttl)),
+            ],
         );
+        let idempotency = Idempotency::new(config.idempotency.ttl);
         Ok(Self {
             todo_lists: TodoListsHandler::new(
-                TodoListService::new(pool.clone(), authorization.clone()),
-                TodoService::new(pool.clone(), authorization.clone()),
+                TodoListService::new(pool.clone(), authorization.clone(), idempotency.clone()),
+                TodoService::new(pool.clone(), authorization.clone(), idempotency.clone()),
             ),
-            todos: TodosHandler::new(TodoService::new(pool.clone(), authorization)),
+            todos: TodosHandler::new(TodoService::new(pool.clone(), authorization, idempotency)),
             authenticator: Authenticator::new(&config.authentication, SessionStore::new(redis.clone()), provider),
             monitoring: Monitoring::new(metrics, pool, redis, openfga),
             cors: config.cors.clone(),
@@ -112,6 +118,7 @@ pub fn router(state: AppState) -> Router {
             Problem::new(StatusCode::METHOD_NOT_ALLOWED, types::BAD_REQUEST, detail).into_response()
         })
         .layer(from_fn(rewrite_rejections))
+        .layer(from_fn(fingerprint_requests))
         .layer(from_fn_with_state(state.max_body_bytes, limit_body))
         .layer(from_fn_with_state(state.authenticator.clone(), require_session));
 

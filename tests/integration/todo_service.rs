@@ -25,9 +25,11 @@ pub fn tests() -> Vec<Test> {
 
 async fn create_todo(cx: &TestContext, user_id: &str, list_id: Uuid, name: &str) -> Todo {
     cx.todos()
-        .create(user_id, list_id, TodoForCreate { name: name.to_owned() })
+        .create(user_id, list_id, TodoForCreate { name: name.to_owned() }, None)
         .await
         .expect("create todo")
+        .created()
+        .expect("created")
 }
 
 async fn create_and_get_in_own_list(cx: TestContext) {
@@ -46,7 +48,7 @@ async fn create_rejects_an_empty_name(cx: TestContext) {
     let list = create_list(&cx, &owner, "Home").await;
     let result = cx
         .todos()
-        .create(&owner, list.id, TodoForCreate { name: String::new() })
+        .create(&owner, list.id, TodoForCreate { name: String::new() }, None)
         .await;
     assert!(matches!(result, Err(TodoError::Invalid(_))), "{result:?}");
 }
@@ -61,6 +63,7 @@ async fn create_in_an_unreadable_list_is_list_not_found(cx: TestContext) {
             TodoForCreate {
                 name: "Sneaky".to_owned(),
             },
+            None,
         )
         .await;
     assert!(
@@ -81,6 +84,7 @@ async fn create_in_a_read_only_list_is_forbidden(cx: TestContext) {
             TodoForCreate {
                 name: "Nope".to_owned(),
             },
+            None,
         )
         .await;
     assert!(

@@ -1,6 +1,7 @@
 pub mod authorization;
 pub mod database;
 pub mod error;
+pub mod idempotency;
 pub mod jobs;
 pub mod page;
 pub mod repository;

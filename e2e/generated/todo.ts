@@ -30,6 +30,7 @@ validation error.
 
 - `FIELD_REQUIRED`: A required field or parameter is missing
 - `GENERIC_VALIDATION_ERROR`: The value is invalid for a reason no other validation code describes
+- `IDEMPOTENCY_KEY_REUSED`: The `Idempotency-Key` was already used for a different request
 - `INVALID_FORMAT`: The value has the wrong type or could not be converted to the expected format
 - `INVALID_SIZE`: The length of the value is not within constraints
 - `REQUEST_DESERIALIZATION_ERROR`: The request body could not be parsed
@@ -213,6 +214,11 @@ export type PageNumberParameter = number;
  */
 export type TodoCompletedParameter = boolean;
 
+/**
+ * Makes the create safe to retry. The first request with a key creates the resource; a retry with the same key and the same body (byte for byte) gets the first response again and creates nothing. Reusing a key with a different body, or on another endpoint, is a 422 with the `IDEMPOTENCY_KEY_REUSED` code. Keys are scoped to the user and remembered for 24 hours by default. A request that fails isn't remembered, so it can be retried with the same key.
+ */
+export type IdempotencyKeyParameter = string;
+
 export type ListTodosParams = {
   /**
    * The number of items to return in a single request.
@@ -245,6 +251,15 @@ export type ListTodoListsParams = {
   page?: PageNumberParameter;
 };
 
+export type CreateTodoListHeaders = {
+  /**
+   * Makes the create safe to retry. The first request with a key creates the resource; a retry with the same key and the same body (byte for byte) gets the first response again and creates nothing. Reusing a key with a different body, or on another endpoint, is a 422 with the `IDEMPOTENCY_KEY_REUSED` code. Keys are scoped to the user and remembered for 24 hours by default. A request that fails isn't remembered, so it can be retried with the same key.
+   * @minLength 1
+   * @maxLength 255
+   */
+  "Idempotency-Key"?: IdempotencyKeyParameter;
+};
+
 export type ListTodosInListParams = {
   /**
    * The number of items to return in a single request.
@@ -261,6 +276,15 @@ export type ListTodosInListParams = {
    * Filter for todos to only list completed vs incomplete records.
    */
   completed?: TodoCompletedParameter;
+};
+
+export type CreateTodoInListHeaders = {
+  /**
+   * Makes the create safe to retry. The first request with a key creates the resource; a retry with the same key and the same body (byte for byte) gets the first response again and creates nothing. Reusing a key with a different body, or on another endpoint, is a 422 with the `IDEMPOTENCY_KEY_REUSED` code. Keys are scoped to the user and remembered for 24 hours by default. A request that fails isn't remembered, so it can be retried with the same key.
+   * @minLength 1
+   * @maxLength 255
+   */
+  "Idempotency-Key"?: IdempotencyKeyParameter;
 };
 
 /**
@@ -354,6 +378,7 @@ export class TodoClient {
    */
   createTodoList(
     createTodoListRequest: CreateTodoListRequest,
+    headers?: CreateTodoListHeaders,
     requestParameters?: Params,
   ): {
     response: Response;
@@ -373,6 +398,13 @@ export class TodoClient {
         headers: {
           ...mergedRequestParameters?.headers,
           "Content-Type": "application/json",
+          // In the schema, headers can be of any type like number but k6 accepts only strings as headers, hence converting all headers to string
+          ...Object.fromEntries(
+            Object.entries(headers || {}).map(([key, value]) => [
+              key,
+              String(value),
+            ]),
+          ),
         },
       },
     );
@@ -540,6 +572,7 @@ export class TodoClient {
   createTodoInList(
     listId: string,
     createTodoRequest: CreateTodoRequest,
+    headers?: CreateTodoInListHeaders,
     requestParameters?: Params,
   ): {
     response: Response;
@@ -559,6 +592,13 @@ export class TodoClient {
         headers: {
           ...mergedRequestParameters?.headers,
           "Content-Type": "application/json",
+          // In the schema, headers can be of any type like number but k6 accepts only strings as headers, hence converting all headers to string
+          ...Object.fromEntries(
+            Object.entries(headers || {}).map(([key, value]) => [
+              key,
+              String(value),
+            ]),
+          ),
         },
       },
     );
