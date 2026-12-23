@@ -61,7 +61,10 @@ async fn creates_a_list(cx: TestContext) {
 /// Asserts a contract-violation 400 with exactly one error item, `item`.
 fn assert_violation(response: &crate::http_support::TestResponse, item: &Value) {
     response.assert_problem(400, "bad-request");
-    assert_eq!(response.body["detail"], "The request doesn't match the API specification");
+    assert_eq!(
+        response.body["detail"],
+        "The request doesn't match the API specification"
+    );
     assert_eq!(response.body["errors"], json!([item]), "{response:?}");
 }
 
