@@ -33,6 +33,9 @@ post:
   responses:
     '201':
       description: Todo list was created successfully.
+      headers:
+        ETag:
+          $ref: ../components/headers/ETag.yaml
       content:
         application/json:
           schema:

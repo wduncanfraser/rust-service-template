@@ -62,6 +62,7 @@ marks a deliberate difference.
 
 | Behavior | Rust | Kotlin | Resolution |
 |---|---|---|---|
+| Replaying a create whose response was stored before resources had a `version` (within `IDEMPOTENCY_TTL` of the upgrade) | a 500: the stored body no longer decodes as the contract type the generated handler returns | the stored 201, without an `ETag`, as in Go | No: a transition-only case, and the generated responses are typed |
 | An empty `description` | item `GENERIC_VALIDATION_ERROR` (`Is invalid.`) | item `INVALID_SIZE`, as in Go | Until openapi-to-rust reports the failing branch of a nullable field: it validates `nullable` as `anyOf: [string, null]` and reports only the `anyOf` ([openapi-to-rust#142](https://github.com/gpu-cli/openapi-to-rust/issues/142)) |
 
 Everything else at the HTTP edge matches Kotlin and Go: problem types, titles and details (not-found, forbidden,

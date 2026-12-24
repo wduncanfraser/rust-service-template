@@ -116,6 +116,7 @@ pub struct TodoResponse {
     pub todo_list_id: TodoListId,
     #[serde(rename = "updatedAt")]
     pub updated_at: UpdatedAt,
+    pub version: Version,
 }
 ///The unique identifier of the Todo list.
 pub type TodoId = String;
@@ -138,7 +139,10 @@ pub struct TodoListResponse {
     pub name: TodoListName,
     #[serde(rename = "updatedAt")]
     pub updated_at: UpdatedAt,
+    pub version: Version,
 }
+///The resource's version: 1 when created, and one higher after each update. Its `ETag` is this number in double quotes, so a client can send `If-Match` for an item from a listing without reading it first.
+pub type Version = i64;
 ///Date and time which updates automatically when the resource is updated.
 pub type UpdatedAt = chrono::DateTime<chrono::Utc>;
 ///The unique identifier of the Todo.

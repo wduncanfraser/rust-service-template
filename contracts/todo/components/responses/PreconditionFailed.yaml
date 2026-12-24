@@ -1,0 +1,6 @@
+---
+description: The resource has changed since the `If-Match` tag was read. Read it again and retry.
+content:
+  application/problem+json:
+    schema:
+      $ref: ../schemas/ProblemDetails.yaml

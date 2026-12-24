@@ -154,9 +154,17 @@ impl IntoResponse for ListTodoListsServerResponse {
         }
     }
 }
+/// Headers of the `201` response for `POST /todo-lists` (operationId `createTodoList`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CreateTodoListResponseCreatedHeaders {
+    /// The resource's current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.
+    ///
+    /// `ETag` response header.
+    pub e_tag: ::std::option::Option<String>,
+}
 /// Response for `POST /todo-lists` (operationId `createTodoList`).
 pub enum CreateTodoListResponse {
-    Created(TodoListResponse),
+    Created(TodoListResponse, CreateTodoListResponseCreatedHeaders),
     BadRequest(ApiProblem),
     Unauthorized(ApiProblem),
     UnprocessableEntity(ApiProblem),
@@ -165,7 +173,7 @@ pub enum CreateTodoListResponse {
 impl IntoResponse for CreateTodoListResponse {
     fn into_response(self) -> ::axum::response::Response {
         match self {
-            Self::Created(body) => {
+            Self::Created(body, headers) => {
                 let mut response = (StatusCode::CREATED, Json(body)).into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/json".as_bytes()) else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -173,6 +181,18 @@ impl IntoResponse for CreateTodoListResponse {
                 response
                     .headers_mut()
                     .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                if let Some(value) = headers.e_tag {
+                    match ::axum::http::HeaderValue::try_from(value) {
+                        Ok(value) => {
+                            response
+                                .headers_mut()
+                                .append(::axum::http::HeaderName::from_static("etag"), value);
+                        }
+                        Err(_) => {
+                            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                        }
+                    }
+                }
                 response
             }
             Self::BadRequest(body) => {
@@ -225,9 +245,17 @@ impl IntoResponse for CreateTodoListResponse {
         }
     }
 }
+/// Headers of the `200` response for `GET /todo-lists/{list-id}` (operationId `getTodoList`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GetTodoListResponseOkHeaders {
+    /// The resource's current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.
+    ///
+    /// `ETag` response header.
+    pub e_tag: ::std::option::Option<String>,
+}
 /// Response for `GET /todo-lists/{list-id}` (operationId `getTodoList`).
 pub enum GetTodoListResponse {
-    Ok(TodoListResponse),
+    Ok(TodoListResponse, GetTodoListResponseOkHeaders),
     BadRequest(ApiProblem),
     Unauthorized(ApiProblem),
     NotFound(ApiProblem),
@@ -236,7 +264,7 @@ pub enum GetTodoListResponse {
 impl IntoResponse for GetTodoListResponse {
     fn into_response(self) -> ::axum::response::Response {
         match self {
-            Self::Ok(body) => {
+            Self::Ok(body, headers) => {
                 let mut response = (StatusCode::OK, Json(body)).into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/json".as_bytes()) else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -244,6 +272,18 @@ impl IntoResponse for GetTodoListResponse {
                 response
                     .headers_mut()
                     .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                if let Some(value) = headers.e_tag {
+                    match ::axum::http::HeaderValue::try_from(value) {
+                        Ok(value) => {
+                            response
+                                .headers_mut()
+                                .append(::axum::http::HeaderName::from_static("etag"), value);
+                        }
+                        Err(_) => {
+                            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                        }
+                    }
+                }
                 response
             }
             Self::BadRequest(body) => {
@@ -296,19 +336,28 @@ impl IntoResponse for GetTodoListResponse {
         }
     }
 }
+/// Headers of the `200` response for `PUT /todo-lists/{list-id}` (operationId `updateTodoList`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UpdateTodoListResponseOkHeaders {
+    /// The resource's current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.
+    ///
+    /// `ETag` response header.
+    pub e_tag: ::std::option::Option<String>,
+}
 /// Response for `PUT /todo-lists/{list-id}` (operationId `updateTodoList`).
 pub enum UpdateTodoListResponse {
-    Ok(TodoListResponse),
+    Ok(TodoListResponse, UpdateTodoListResponseOkHeaders),
     BadRequest(ApiProblem),
     Unauthorized(ApiProblem),
     NotFound(ApiProblem),
+    Status412(ApiProblem),
     UnprocessableEntity(ApiProblem),
     Default(StatusCode, ApiProblem),
 }
 impl IntoResponse for UpdateTodoListResponse {
     fn into_response(self) -> ::axum::response::Response {
         match self {
-            Self::Ok(body) => {
+            Self::Ok(body, headers) => {
                 let mut response = (StatusCode::OK, Json(body)).into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/json".as_bytes()) else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -316,6 +365,18 @@ impl IntoResponse for UpdateTodoListResponse {
                 response
                     .headers_mut()
                     .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                if let Some(value) = headers.e_tag {
+                    match ::axum::http::HeaderValue::try_from(value) {
+                        Ok(value) => {
+                            response
+                                .headers_mut()
+                                .append(::axum::http::HeaderName::from_static("etag"), value);
+                        }
+                        Err(_) => {
+                            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                        }
+                    }
+                }
                 response
             }
             Self::BadRequest(body) => {
@@ -342,6 +403,21 @@ impl IntoResponse for UpdateTodoListResponse {
             }
             Self::NotFound(body) => {
                 let mut response = (StatusCode::NOT_FOUND, Json(body)).into_response();
+                let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
+                else {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                };
+                response
+                    .headers_mut()
+                    .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                response
+            }
+            Self::Status412(body) => {
+                let mut response = (
+                    StatusCode::from_u16(412u16).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                    Json(body),
+                )
+                    .into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
                 else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -385,6 +461,7 @@ pub enum DeleteTodoListResponse {
     BadRequest(ApiProblem),
     Unauthorized(ApiProblem),
     NotFound(ApiProblem),
+    Status412(ApiProblem),
     Default(StatusCode, ApiProblem),
 }
 impl IntoResponse for DeleteTodoListResponse {
@@ -415,6 +492,21 @@ impl IntoResponse for DeleteTodoListResponse {
             }
             Self::NotFound(body) => {
                 let mut response = (StatusCode::NOT_FOUND, Json(body)).into_response();
+                let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
+                else {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                };
+                response
+                    .headers_mut()
+                    .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                response
+            }
+            Self::Status412(body) => {
+                let mut response = (
+                    StatusCode::from_u16(412u16).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                    Json(body),
+                )
+                    .into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
                 else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -512,9 +604,17 @@ impl IntoResponse for ListTodosInListServerResponse {
         }
     }
 }
+/// Headers of the `201` response for `POST /todo-lists/{list-id}/todos` (operationId `createTodoInList`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CreateTodoInListResponseCreatedHeaders {
+    /// The resource's current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.
+    ///
+    /// `ETag` response header.
+    pub e_tag: ::std::option::Option<String>,
+}
 /// Response for `POST /todo-lists/{list-id}/todos` (operationId `createTodoInList`).
 pub enum CreateTodoInListResponse {
-    Created(TodoResponse),
+    Created(TodoResponse, CreateTodoInListResponseCreatedHeaders),
     BadRequest(ApiProblem),
     Unauthorized(ApiProblem),
     NotFound(ApiProblem),
@@ -524,7 +624,7 @@ pub enum CreateTodoInListResponse {
 impl IntoResponse for CreateTodoInListResponse {
     fn into_response(self) -> ::axum::response::Response {
         match self {
-            Self::Created(body) => {
+            Self::Created(body, headers) => {
                 let mut response = (StatusCode::CREATED, Json(body)).into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/json".as_bytes()) else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -532,6 +632,18 @@ impl IntoResponse for CreateTodoInListResponse {
                 response
                     .headers_mut()
                     .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                if let Some(value) = headers.e_tag {
+                    match ::axum::http::HeaderValue::try_from(value) {
+                        Ok(value) => {
+                            response
+                                .headers_mut()
+                                .append(::axum::http::HeaderName::from_static("etag"), value);
+                        }
+                        Err(_) => {
+                            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                        }
+                    }
+                }
                 response
             }
             Self::BadRequest(body) => {
@@ -595,9 +707,17 @@ impl IntoResponse for CreateTodoInListResponse {
         }
     }
 }
+/// Headers of the `200` response for `GET /todo-lists/{list-id}/todos/{todo-id}` (operationId `getTodoInList`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GetTodoInListResponseOkHeaders {
+    /// The resource's current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.
+    ///
+    /// `ETag` response header.
+    pub e_tag: ::std::option::Option<String>,
+}
 /// Response for `GET /todo-lists/{list-id}/todos/{todo-id}` (operationId `getTodoInList`).
 pub enum GetTodoInListResponse {
-    Ok(TodoResponse),
+    Ok(TodoResponse, GetTodoInListResponseOkHeaders),
     BadRequest(ApiProblem),
     Unauthorized(ApiProblem),
     NotFound(ApiProblem),
@@ -606,7 +726,7 @@ pub enum GetTodoInListResponse {
 impl IntoResponse for GetTodoInListResponse {
     fn into_response(self) -> ::axum::response::Response {
         match self {
-            Self::Ok(body) => {
+            Self::Ok(body, headers) => {
                 let mut response = (StatusCode::OK, Json(body)).into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/json".as_bytes()) else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -614,6 +734,18 @@ impl IntoResponse for GetTodoInListResponse {
                 response
                     .headers_mut()
                     .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                if let Some(value) = headers.e_tag {
+                    match ::axum::http::HeaderValue::try_from(value) {
+                        Ok(value) => {
+                            response
+                                .headers_mut()
+                                .append(::axum::http::HeaderName::from_static("etag"), value);
+                        }
+                        Err(_) => {
+                            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                        }
+                    }
+                }
                 response
             }
             Self::BadRequest(body) => {
@@ -666,19 +798,28 @@ impl IntoResponse for GetTodoInListResponse {
         }
     }
 }
+/// Headers of the `200` response for `PUT /todo-lists/{list-id}/todos/{todo-id}` (operationId `updateTodoInList`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UpdateTodoInListResponseOkHeaders {
+    /// The resource's current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.
+    ///
+    /// `ETag` response header.
+    pub e_tag: ::std::option::Option<String>,
+}
 /// Response for `PUT /todo-lists/{list-id}/todos/{todo-id}` (operationId `updateTodoInList`).
 pub enum UpdateTodoInListResponse {
-    Ok(TodoResponse),
+    Ok(TodoResponse, UpdateTodoInListResponseOkHeaders),
     BadRequest(ApiProblem),
     Unauthorized(ApiProblem),
     NotFound(ApiProblem),
+    Status412(ApiProblem),
     UnprocessableEntity(ApiProblem),
     Default(StatusCode, ApiProblem),
 }
 impl IntoResponse for UpdateTodoInListResponse {
     fn into_response(self) -> ::axum::response::Response {
         match self {
-            Self::Ok(body) => {
+            Self::Ok(body, headers) => {
                 let mut response = (StatusCode::OK, Json(body)).into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/json".as_bytes()) else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -686,6 +827,18 @@ impl IntoResponse for UpdateTodoInListResponse {
                 response
                     .headers_mut()
                     .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                if let Some(value) = headers.e_tag {
+                    match ::axum::http::HeaderValue::try_from(value) {
+                        Ok(value) => {
+                            response
+                                .headers_mut()
+                                .append(::axum::http::HeaderName::from_static("etag"), value);
+                        }
+                        Err(_) => {
+                            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                        }
+                    }
+                }
                 response
             }
             Self::BadRequest(body) => {
@@ -712,6 +865,21 @@ impl IntoResponse for UpdateTodoInListResponse {
             }
             Self::NotFound(body) => {
                 let mut response = (StatusCode::NOT_FOUND, Json(body)).into_response();
+                let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
+                else {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                };
+                response
+                    .headers_mut()
+                    .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                response
+            }
+            Self::Status412(body) => {
+                let mut response = (
+                    StatusCode::from_u16(412u16).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                    Json(body),
+                )
+                    .into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
                 else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -755,6 +923,7 @@ pub enum DeleteTodoInListResponse {
     BadRequest(ApiProblem),
     Unauthorized(ApiProblem),
     NotFound(ApiProblem),
+    Status412(ApiProblem),
     Default(StatusCode, ApiProblem),
 }
 impl IntoResponse for DeleteTodoInListResponse {
@@ -785,6 +954,21 @@ impl IntoResponse for DeleteTodoInListResponse {
             }
             Self::NotFound(body) => {
                 let mut response = (StatusCode::NOT_FOUND, Json(body)).into_response();
+                let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
+                else {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                };
+                response
+                    .headers_mut()
+                    .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                response
+            }
+            Self::Status412(body) => {
+                let mut response = (
+                    StatusCode::from_u16(412u16).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                    Json(body),
+                )
+                    .into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
                 else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();

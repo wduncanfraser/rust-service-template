@@ -46,10 +46,11 @@ export default function() {
       { "Get list status is 200": (res) => res.status === 200 }
   );
 
-  // Update the todo list
+  // Update the todo list, conditional on the version just read
   const updateListResponse = todoClient.updateTodoList(
       listId,
       { name: "Updated list", description: null },
+      { "If-Match": getListResponse.response.headers["Etag"] },
       { tags: { name: "UpdateTodoListURL" } }
   );
   check(updateListResponse.response,
@@ -103,6 +104,7 @@ export default function() {
       listId,
       todoId,
       { name: "Cook dinner", completed: true },
+      {},
       { tags: { name: "UpdateTodoURL" } }
   );
   check(updateTodoResponse.response,
@@ -115,6 +117,7 @@ export default function() {
       listId,
       invalidTodoId,
       { name: "Cook dinner", completed: false },
+      {},
       { tags: { name: "UpdateInvalidTodoURL" } }
   );
   check(invalidUpdateTodoResponse.response,
@@ -144,15 +147,17 @@ export default function() {
   const deleteTodoResponse = todoClient.deleteTodoInList(
       listId,
       todoId,
+      {},
       { tags: { name: "DeleteTodoURL" } }
   );
   check(deleteTodoResponse.response,
       { "Delete todo status is 204": (res) => res.status === 204 }
   );
 
-  // Delete the todo list
+  // Delete the todo list, conditional on the version the update returned
   const deleteListResponse = todoClient.deleteTodoList(
       listId,
+      { "If-Match": updateListResponse.response.headers["Etag"] },
       { tags: { name: "DeleteTodoListURL" } }
   );
   check(deleteListResponse.response,
@@ -162,6 +167,7 @@ export default function() {
   // Delete a todo list that doesn't exist
   const invalidDeleteListResponse = todoClient.deleteTodoList(
       invalidListId,
+      {},
       { tags: { name: "DeleteInvalidTodoListURL" } }
   );
   check(invalidDeleteListResponse.response,

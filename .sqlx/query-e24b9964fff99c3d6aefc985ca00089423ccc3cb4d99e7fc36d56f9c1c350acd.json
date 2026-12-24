@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, completed_at, todo_list_id, created_by_user_id, created_at, updated_at\n         FROM todo\n         WHERE todo_list_id = ANY($1) AND ($2::bool IS NULL OR (completed_at IS NOT NULL) = $2)\n         ORDER BY created_at ASC\n         LIMIT $3 OFFSET $4",
+  "query": "INSERT INTO todo (id, name, completed_at, todo_list_id, created_by_user_id)\n         VALUES ($1, $2, $3, $4, $5)\n         RETURNING id, name, completed_at, todo_list_id, created_by_user_id, created_at, updated_at, version",
   "describe": {
     "columns": [
       {
@@ -79,14 +79,26 @@
             "name": "updated_at"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "version",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "todo",
+            "name": "version"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "UuidArray",
-        "Bool",
-        "Int8",
-        "Int8"
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Uuid",
+        "Text"
       ]
     },
     "nullable": [
@@ -96,8 +108,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "acb3f4a0ce252f939dcb4a730eb39582deddacae09a06d0e382a1685c6ac804a"
+  "hash": "e24b9964fff99c3d6aefc985ca00089423ccc3cb4d99e7fc36d56f9c1c350acd"
 }

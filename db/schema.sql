@@ -264,7 +264,8 @@ CREATE TABLE public.todo (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     created_by_user_id text CONSTRAINT todo_user_id_not_null NOT NULL,
-    todo_list_id uuid NOT NULL
+    todo_list_id uuid NOT NULL,
+    version bigint DEFAULT 1 NOT NULL
 );
 
 
@@ -325,6 +326,13 @@ COMMENT ON COLUMN public.todo.todo_list_id IS 'The id of the todo list this item
 
 
 --
+-- Name: COLUMN todo.version; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.todo.version IS 'Incremented by every update; the API''s ETag, for optimistic concurrency.';
+
+
+--
 -- Name: todo_list; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -334,7 +342,8 @@ CREATE TABLE public.todo_list (
     description text,
     created_by_user_id text NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 1 NOT NULL
 );
 
 
@@ -385,6 +394,13 @@ COMMENT ON COLUMN public.todo_list.created_at IS 'The date / time that this reco
 --
 
 COMMENT ON COLUMN public.todo_list.updated_at IS 'The date / time that this record was last updated.';
+
+
+--
+-- Name: COLUMN todo_list.version; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.todo_list.version IS 'Incremented by every update; the API''s ETag, for optimistic concurrency.';
 
 
 --
@@ -525,4 +541,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260426000000'),
     ('20260426000001'),
     ('20261223000000'),
-    ('20261224000000');
+    ('20261224000000'),
+    ('20261225000000');

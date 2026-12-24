@@ -20,6 +20,8 @@ pub mod types {
     pub const SERVER_ERROR: &str = "https://example.com/errors/server-error";
     pub const BAD_GATEWAY: &str = "https://example.com/errors/bad-gateway";
     pub const IDEMPOTENCY_KEY_REUSED: &str = "https://example.com/errors/idempotency-key-reused";
+    /// A conditional change whose `If-Match` no longer matches the resource's version.
+    pub const PRECONDITION_FAILED: &str = "https://example.com/errors/precondition-failed";
 }
 
 /// Fixed details, for categories where every call site uses the same text. Categories whose detail varies (not
@@ -33,6 +35,7 @@ pub mod messages {
     pub const BODY_TOO_LARGE: &str = "Request body too large";
     pub const UNSUPPORTED_MEDIA_TYPE: &str = "Unsupported media type";
     pub const IDEMPOTENCY_KEY_REUSED: &str = "Idempotency key already used for a different request";
+    pub const PRECONDITION_FAILED: &str = "Resource has changed since it was read; fetch it again and retry";
     /// The detail of a 400 whose `errors` say what's wrong with each field.
     pub const CONTRACT_VIOLATION: &str = "The request doesn't match the API specification";
 }
@@ -219,6 +222,16 @@ impl Problem {
                 messages::VALIDATION_FAILED,
             )
         }
+    }
+
+    /// The 412 for a change whose `If-Match` no longer matches the resource's version.
+    #[must_use]
+    pub fn precondition_failed() -> Self {
+        Self::new(
+            StatusCode::PRECONDITION_FAILED,
+            types::PRECONDITION_FAILED,
+            messages::PRECONDITION_FAILED,
+        )
     }
 
     /// The 422 for an `Idempotency-Key` used before with a different request; its item names the header.

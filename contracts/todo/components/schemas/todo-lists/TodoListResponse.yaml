@@ -7,6 +7,7 @@ required:
 - createdBy
 - createdAt
 - updatedAt
+- version
 properties:
   id:
     $ref: ./TodoListId.yaml
@@ -21,6 +22,8 @@ properties:
     $ref: ../CreatedAt.yaml
   updatedAt:
     $ref: ../UpdatedAt.yaml
+  version:
+    $ref: ../Version.yaml
 example:
   id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
   name: Shopping
@@ -28,3 +31,4 @@ example:
   createdBy: '123456789012345678'
   createdAt: '2019-08-24T14:15:22Z'
   updatedAt: '2020-01-13T09:25:56Z'
+  version: 3
