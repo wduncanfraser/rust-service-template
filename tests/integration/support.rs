@@ -78,7 +78,7 @@ impl TestContext {
         self.app_with(metrics, self.pool.clone())
     }
 
-    /// [`Self::app`], recording metrics with `metrics` and checking `health_pool` for `/health`.
+    /// [`Self::app`], recording metrics with `metrics` and checking `health_pool` for `/health/ready`.
     pub fn app_with(&self, metrics: Metrics, health_pool: PgPool) -> axum::Router {
         let vars = [
             ("AUTHENTICATION_SESSIONCOOKIENAME", crate::http_support::COOKIE_NAME),

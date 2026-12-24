@@ -1,4 +1,4 @@
-//! `/health`, `/metrics`, and the spans one request produces.
+//! `/health/live`, `/health/ready`, `/metrics`, and the spans one request produces.
 
 use axum::body::Body;
 use axum::http::Request;
@@ -24,7 +24,14 @@ pub fn tests() -> Vec<Test> {
 }
 
 async fn health_reports_its_dependencies(cx: TestContext) {
-    let response = cx.anonymous().get("/health").await;
+    let client = cx.anonymous();
+    let live = client.get("/health/live").await;
+    assert_eq!(live.status, 200, "{live:?}");
+    assert_eq!(live.body, json!({"status": "up"}));
+    // Probes use /health/live and /health/ready.
+    assert_eq!(client.get("/health").await.status, 404);
+
+    let response = client.get("/health/ready").await;
     assert_eq!(response.status, 200, "{response:?}");
     assert_eq!(
         response.body,
@@ -55,7 +62,12 @@ async fn starts_while_dependencies_are_down(cx: TestContext) {
         .expect("startup doesn't wait for Postgres, Redis or OpenFGA");
     let mut client = cx.anonymous();
     client.app = app::router(state);
-    let response = client.get("/health").await;
+    let live = client.get("/health/live").await;
+    assert_eq!(
+        live.status, 200,
+        "live: an outage doesn't get the service restarted: {live:?}"
+    );
+    let response = client.get("/health/ready").await;
     assert_eq!(response.status, 503, "not ready until they answer: {response:?}");
     for name in ["postgres", "redis", "openfga"] {
         assert_eq!(response.body["details"][name]["status"], "down", "{name}: {response:?}");

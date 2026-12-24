@@ -118,6 +118,12 @@ pub struct Database {
     pub password: Secret,
     /// `DATABASE_POOLSIZE`: maximum pool connections. Default `10`.
     pub pool_size: u32,
+    /// `DATABASE_ACQUIRETIMEOUT`: the longest a request or job waits for a pool connection before failing.
+    /// Default `5s`.
+    pub acquire_timeout: Duration,
+    /// `DATABASE_STATEMENTTIMEOUT`: Postgres's `statement_timeout` on every pooled connection, a backstop against
+    /// runaway queries. Default `30s`.
+    pub statement_timeout: Duration,
 }
 
 /// OpenFGA settings.
@@ -266,6 +272,8 @@ impl Config {
                 pool_size: var(&lookup, "DATABASE_POOLSIZE", "10", |v| {
                     v.parse().map_err(|e| format!("{e}"))
                 })?,
+                acquire_timeout: var(&lookup, "DATABASE_ACQUIRETIMEOUT", "5s", positive_duration)?,
+                statement_timeout: var(&lookup, "DATABASE_STATEMENTTIMEOUT", "30s", positive_duration)?,
             },
             redis: Redis {
                 host: string(&lookup, "REDIS_HOST", "localhost"),
@@ -459,6 +467,29 @@ mod tests {
             ("JOBS_POLL_INTERVAL", "soon"),
         ] {
             let error = config(&[(name, value)]).expect_err(value);
+            assert!(error.to_string().starts_with(&format!("invalid {name}")), "{error}");
+        }
+    }
+
+    #[test]
+    fn database_timeouts_default_and_parse() {
+        let database = config(&[]).expect("defaults").database;
+        assert_eq!(
+            (database.acquire_timeout, database.statement_timeout),
+            (Duration::from_secs(5), Duration::from_secs(30))
+        );
+        let database = config(&[
+            ("DATABASE_ACQUIRETIMEOUT", "500ms"),
+            ("DATABASE_STATEMENTTIMEOUT", "2m"),
+        ])
+        .expect("valid")
+        .database;
+        assert_eq!(
+            (database.acquire_timeout, database.statement_timeout),
+            (Duration::from_millis(500), Duration::from_mins(2))
+        );
+        for name in ["DATABASE_ACQUIRETIMEOUT", "DATABASE_STATEMENTTIMEOUT"] {
+            let error = config(&[(name, "0s")]).expect_err(name);
             assert!(error.to_string().starts_with(&format!("invalid {name}")), "{error}");
         }
     }

@@ -81,8 +81,8 @@ the framework's status text: `Payload Too Large` here and in Kotlin, `Request En
 500s in all three. CORS allows the `http` and `https` origins of each `CORS_ALLOWEDHOSTS` entry, with credentials,
 refuses a wildcard at startup, and serves any other origin without `Access-Control-Allow-Origin` (tower-http still sends
 `Access-Control-Allow-Credentials: true`, which a browser ignores without an allowed origin). All three refuse to start
-without the OAuth client id and secret, and start while Postgres, Redis or OpenFGA is down, with `/health` unready
-until all three answer (the OpenFGA store and model are resolved on first use, and kept).
+without the OAuth client id and secret, and start while Postgres, Redis or OpenFGA is down, with `/health/ready` unready
+(and `/health/live` up) until all three answer (the OpenFGA store and model are resolved on first use, and kept).
 
 The signed cookie is `<id>/<hex HMAC-SHA256>` in all three. Rust and Kotlin percent-encode the `/` as `%2F` and accept
 either form; Go sends and accepts only the plain `/`, so a Rust or Kotlin session doesn't work in Go.
@@ -148,7 +148,8 @@ These are deliberate. They don't change the API, but they change what an operato
 | Redis spans | one per session-store method, named for its command (`GET`, `SET`, `DEL`, `ZRANGE`) | one per command (redisotel) | one per command (Lettuce) |
 | Trace propagation to OpenFGA and Discord | none | both (instrumented HTTP client) | Discord only |
 | Log correlation | `request_id` and `trace_id` on the server span, inside each line's `spans` list | top-level `request_id`, `trace_id`, `span_id` | `trace_id` via the MDC appender |
-| `/health` | Postgres, Redis and OpenFGA, cached 1 s; `{"status","details":{"postgres","redis","openfga"}}` | same checks and cache, the health library's body | Cohort: Postgres, Redis, OpenFGA, thread deadlocks, Cohort's body |
+| `/health/ready` | Postgres, Redis and OpenFGA, cached 1 s; `{"status","details":{"postgres","redis","openfga"}}` | same checks and cache, the health library's body | Cohort: Postgres, Redis, OpenFGA, Cohort's body |
+| `/health/live` | `{"status":"up"}`, no checks | the health library's body, no checks | Cohort: thread deadlocks |
 | OTLP protocols | `http/protobuf` (default) and plaintext `grpc` | autoexport: both | autoconfigure: both |
 
 `OTEL_TRACES_EXPORTER` defaults to `none` in all three.
