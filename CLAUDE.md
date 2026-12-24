@@ -36,7 +36,7 @@ Or `docker compose up` for the full stack. App on `http://localhost:8080`, API u
 This template serves the same API on the same DB schema as ktor-koin-template and go-service-template.
 `docs/kotlin-parity.md` lists what is shared and the deliberate differences. Keep shared files byte-identical. If you
 change behavior covered there, update that file. Comparisons with the other templates belong only in that file: the
-README and code comments describe this template on its own.
+README, the other `docs/` files and code comments describe this template on its own.
 
 ## Architecture
 
@@ -76,7 +76,7 @@ spec to `target/codegen/` with the `ProblemDetails` schema renamed to `ApiProble
 fails on any diff. When the generator's `REQUIRED_DEPS.toml` changes, update `api/Cargo.toml` to match.
 
 Contract changes within `/api/v1` must be backward compatible: CI's `api-breaking-changes` job (oasdiff against `main`)
-fails on a break, and a breaking change means a new path version (README's API versioning section).
+fails on a break, and a breaking change means a new path version (`docs/api.md`, Versioning).
 
 Generated trait methods get only parsed parameters, not the request: per-request context comes from middleware
 through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::current_request_id()`).
@@ -185,7 +185,7 @@ adds `PurgeJobHandler` itself. Handlers must be idempotent (at-least-once: a los
 a kind recurring (one row, rescheduled after each run). The started worker samples the queue into the
 `jobs.due`/`jobs.dead`/`jobs.lag` gauges. `main.rs` starts the workers next to the server and stops them on shutdown;
 `JOBS_WORKERS=0` runs none. Integration tests run jobs with `cx.run_due_jobs()` and count them with
-`cx.job_count(kind)`. Semantics are in the README's Background jobs section.
+`cx.job_count(kind)`. Semantics are in `docs/background-jobs.md`.
 
 ### Idempotency keys (`core::idempotency`)
 
@@ -199,7 +199,7 @@ http::idempotency::request(&user, key, encode)).transpose()?` (the fingerprint c
 commits with the resource. A key reused with a different fingerprint is `IdempotencyError::KeyReused` → the service's
 `IdempotencyKeyReused` → `Problem::idempotency_key_reused` (a 422 with a `header` error item). Expiry is
 `IDEMPOTENCY_TTL`; `idempotency::PurgeJobHandler` (`idempotency.purge_expired`) deletes expired rows. Semantics are in
-the README's Idempotency keys section.
+`docs/idempotency.md`.
 
 Both modules keep the same boundary, as should any mechanism reused across features: expose only what using it takes
 plus the caller's transaction (`&mut PgConnection`), and its own error type; the repository and its row types stay
@@ -249,6 +249,14 @@ Image tags live in `compose.yaml` and the Dockerfiles (Dependabot-tracked; `redo
 `compose.yaml` service under the `tools` profile) and are copied into workflow `services:` and the integration tests
 (`tests/integration/support.rs`). `scripts/check-image-pins.sh` fails CI if a copy differs; `--fix` rewrites the copies.
 Change an image tag in `compose.yaml`/the Dockerfile first, then run the script with `--fix`.
+
+## Documentation
+
+The README is the at-a-glance page: what the template is, its layout, configuration, running it, the commands and the
+API's statuses. Everything else is a topic doc under `docs/` (architecture, API, authentication, authorization,
+background jobs, idempotency, concurrency, observability, database, deployment, testing, CI), indexed at the end of the
+README. A new mechanism gets its own doc and an index row, not a README section; keep the file names the same as in
+ktor-koin-template.
 
 ## Style
 
