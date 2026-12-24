@@ -1,30 +1,29 @@
 # Observability
 
-- **Logs** are JSON on stdout. Every line written during a request lists its spans under `spans`, starting with the
-  request's server span, which carries `request_id` and `trace_id`; each request ends with an access-log line.
-- **Traces.** Each request gets a server span named by route (`GET /api/v1/todo-lists/{list-id}`), continuing the
-  caller's trace if the request has a `traceparent` header. Under it are client spans for Postgres (one per repository
-  function, e.g. `SELECT todo_list`), Redis (`GET`, `SET`, ...), OpenFGA (`openfga.check`, `openfga.listObjects`,
-  ...) and the OAuth provider. Instrumentation only creates `tracing` spans (`#[tracing::instrument]` on repository
-  and session-store functions); `telemetry::init` turns them into OpenTelemetry spans. Only this crate's spans are
-  exported, not the debug spans of libraries such as hyper.
-- **Metrics** are OpenTelemetry instruments named by the semantic conventions: HTTP request duration, database
-  operation duration (derived from the Postgres and Redis spans), Postgres pool connections, and process (Linux
-  only) and Tokio runtime metrics. They're served in Prometheus format at `/metrics` by default;
-  `OTEL_METRICS_EXPORTER=otlp` pushes them to the OTLP endpoint instead (every 60 s, `OTEL_METRIC_EXPORT_INTERVAL`),
-  and `prometheus,otlp` does both.
-- **Health.** `/health/ready` pings Postgres and Redis, and asks OpenFGA for the store's model (2 s timeout each): 200
-  with `{"status":"up","details":{"postgres":{"status":"up"},"redis":{"status":"up"},"openfga":{"status":"up"}}}`, or
-  503 with the failing check `down`. Results are reused for a second, so a burst of probes can't hammer the
-  dependencies. Failures are logged, never returned. The service starts while any of them is down: each is connected
-  on first use, and `/health/ready` reports unready until all three answer. `/health/live` checks no dependency: it
-  answers 200 with `{"status":"up"}` while the process serves HTTP.
+The service writes logs, produces traces and metrics, and serves health endpoints. None of them needs a backend to run;
+traces go nowhere until you turn export on.
 
-How to probe the service on Kubernetes is in [Deployment](deployment.md#health-probes).
+## Logs
 
-## Tracing export
+- **Format.** JSON on stdout, one object per line. Each request ends with an access-log line.
+- **Correlation.** Every line written during a request lists its spans under `spans`, starting with the request's server
+  span, which carries `request_id` and `trace_id`. A trace leads straight to its logs and back.
+- **Request ids.** The request id is the client's `X-Request-Id` if it's well-formed, and a generated one otherwise
+  ([API at a glance](../README.md#api-at-a-glance)).
 
-**Span export is off by default.** The template ships no tracing backend; choosing one belongs to whatever deploys the
+## Tracing
+
+The code creates `tracing` spans, and `telemetry::init` turns them into OpenTelemetry spans. Only this crate's spans are
+exported, not the debug spans of libraries such as hyper.
+
+- **Inbound HTTP.** Each request gets a server span named by route (such as `GET /api/v1/todo-lists/{list-id}`). It
+  continues the caller's trace if the request carries one (`traceparent`).
+- **Database.** One client span per repository function (such as `SELECT todo_list`), from `#[tracing::instrument]`.
+- **Redis.** One span per session-store call, named for its command (`GET`, `SET`, ...).
+- **OpenFGA.** `openfga.check`, `openfga.listObjects` and the other calls.
+- **Outbound HTTP.** The Discord sign-in. Trace context isn't sent to Discord, a third party, or to OpenFGA.
+
+**Export is off by default.** The template ships no tracing backend; choosing one belongs to whoever deploys the
 service. Spans and trace ids exist either way (they're in the logs), but go nowhere until you opt in:
 
 ```bash
@@ -34,5 +33,28 @@ OTEL_TRACES_EXPORTER=otlp OTEL_EXPORTER_OTLP_PROTOCOL=grpc OTEL_EXPORTER_OTLP_EN
 ```
 
 The other standard variables apply too: `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_TIMEOUT`,
-`OTEL_TRACES_SAMPLER` (and `_ARG`), `OTEL_RESOURCE_ATTRIBUTES`. gRPC export is plaintext: put a collector next to the
-service if the backend needs TLS. Trace context isn't sent to the OAuth provider (a third party) or to OpenFGA.
+`OTEL_TRACES_SAMPLER` (and `_ARG`) and `OTEL_RESOURCE_ATTRIBUTES`. gRPC export is plaintext; if the backend needs TLS,
+run a collector next to the service.
+
+## Metrics
+
+Metrics are OpenTelemetry instruments, named by the semantic conventions. They include HTTP request duration, database
+operation duration (from the Postgres and Redis spans), Postgres pool connections, process metrics (Linux only), Tokio
+runtime metrics, and the [job metrics](background-jobs.md#monitoring).
+
+They're served in Prometheus format at `/metrics` by default. `OTEL_METRICS_EXPORTER=otlp` pushes them to the OTLP
+endpoint instead (every 60 seconds, set by `OTEL_METRIC_EXPORT_INTERVAL`), and `prometheus,otlp` does both.
+
+## Health
+
+- **`/health/live`** checks no dependency: it answers 200 with `{"status":"up"}` while the process serves HTTP. A
+  dependency outage never gets the service restarted.
+- **`/health/ready`** pings Postgres and Redis, and asks OpenFGA for the store's model. It answers 200 with
+  `{"status":"up","details":{"postgres":{"status":"up"},"redis":{"status":"up"},"openfga":{"status":"up"}}}`, or 503
+  with the failing check marked `down`.
+- **Answers.** Each check has a 2-second timeout. Results are reused for 1 second, so a burst of probes can't hammer the
+  dependencies. Failures are logged, never returned.
+- **Starting without dependencies.** The service starts while Postgres, Redis or OpenFGA is down. Each is connected on
+  first use, and `/health/ready` reports unready until all three answer.
+
+How to point Kubernetes probes at these is in [Deployment](deployment.md#health-probes).

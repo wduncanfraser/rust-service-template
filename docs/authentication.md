@@ -1,28 +1,46 @@
 # Authentication
 
-Users sign in with Discord (OAuth 2.0 authorization code flow, scope `identify`). The session lives in Valkey; the
-browser holds only its id, signed.
+Users sign in with Discord (the OAuth 2.0 authorization-code flow, scope `identify`). The service keeps each session in
+Valkey, through redis-rs. The browser holds only the session's id, in a signed cookie.
 
-- **`GET /login`** generates a random `state`, binds it to the browser with a 10-minute `oauth_state` cookie
-  (`HttpOnly`, `SameSite=Lax` so it survives the redirect back from Discord), and redirects to Discord.
-- **`GET /callback`** clears that cookie and checks the returned `state` against it before anything else, which stops
-  login CSRF. It then exchanges the code, looks the user up, stores the session, sets the session cookie and redirects
-  to `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL`. A mismatched `state`, denied consent (`error`, no `code`) or a code
-  Discord rejects is a 401 Problem Details; a Discord outage or server error is a 502.
-- **`POST /logout`** deletes the session and the cookie, and answers 204, with or without a session. It's a POST so
-  another site can't sign a user out: `SameSite=Lax` sends the cookie on a cross-site GET navigation, not on a POST. A
-  frontend calls it with `fetch` and then routes the user itself.
-- **`GET /sessions`** lists the signed-in user's live sessions as `{userId, expiration}`. Tokens never leave the server.
+## Signing in
 
-Sessions expire with the user's token. The cookie holds the session id, signed with `AUTHENTICATION_SESSIONSIGNINGKEY`.
+- **`GET /login`** generates a random `state`, binds it to the browser with an `oauth_state` cookie, and redirects to
+  Discord. The cookie lasts 10 minutes and is `HttpOnly` and `SameSite=Lax`, so it survives the redirect back from
+  Discord.
+- **`GET /callback`** checks the `state` Discord returns against the cookie before anything else. This stops login CSRF,
+  where another site signs the user in to an account of its choosing. It then exchanges the code for tokens, looks the
+  user up, stores the session, sets the session cookie, and redirects to `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL`.
+- **Single-use state.** `/callback` clears the `oauth_state` cookie whatever the outcome.
+- **Failures.** A mismatched `state`, denied consent (an `error` and no `code`) or a code Discord rejects is a 401, not
+  a new login. If Discord can't be reached or fails, it's a 502.
 
-`/api/v1` and `/sessions` require a session: `authn::require_session` answers 401 without a valid one, and
-within a day of expiry refreshes the tokens and re-issues the cookie. Handlers read the user with
+## Sessions
+
+- **Storage.** The session, with the user's OAuth tokens, is stored in Valkey. The tokens never reach the browser.
+- **Cookie.** The cookie holds the session id, signed (HMAC-SHA256) with `AUTHENTICATION_SESSIONSIGNINGKEY`. It's named
+  by `AUTHENTICATION_SESSIONCOOKIENAME`, and it's `HttpOnly`, `SameSite=Lax`, and `Secure` when
+  `AUTHENTICATION_OAUTH_CALLBACKURL` is `https`.
+- **Lifetime.** A session expires with the user's Discord token. The cookie's `Max-Age` runs until the session expires,
+  and it's re-sent with the new expiry after a refresh.
+- **Refresh.** Within a day of expiry, the next request refreshes the tokens with Discord and re-sends the cookie. If
+  the refresh fails, or the session has no refresh token, the request is a 401 and the user signs in again.
+
+## Requiring a session
+
+A request to `/api/v1` or `/sessions` without a valid session gets a 401 from `authn::require_session`. It's checked
+before routing, so an unknown path or a wrong method is a 401 too. Handlers read the signed-in user with
 `authn::current_user()`.
 
-A request to `/api/v1` or `/sessions` without a valid session gets a 401, checked before the route, so an unknown path
-or wrong method is a 401 too. A frontend sends the user to `/login` itself; a redirect would take its `fetch` into
-Discord's login page.
+The service never redirects to `/login`. A frontend sends the user there itself, because a redirect would take its
+`fetch` call to Discord's login page.
+
+## Endpoints
+
+- **`GET /sessions`** lists the user's live sessions as `{userId, expiration}`.
+- **`POST /logout`** deletes the session and its cookie and answers 204, with or without a session. It's a POST so
+  another site can't sign a user out: `SameSite=Lax` sends the cookie on a cross-site GET navigation, but not on a POST.
+  A frontend calls it with `fetch` and then routes the user itself.
 
 Signing in locally needs a Discord application; see [Running Locally](../README.md#running-locally). The cookie,
 provider and redirect settings are in [Configuration](../README.md#configuration).
