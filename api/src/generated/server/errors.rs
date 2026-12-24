@@ -160,7 +160,7 @@ pub struct CreateTodoListResponseCreatedHeaders {
     /// The resource's current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.
     ///
     /// `ETag` response header.
-    pub e_tag: ::std::option::Option<String>,
+    pub e_tag: String,
 }
 /// Response for `POST /todo-lists` (operationId `createTodoList`).
 pub enum CreateTodoListResponse {
@@ -181,7 +181,8 @@ impl IntoResponse for CreateTodoListResponse {
                 response
                     .headers_mut()
                     .insert(::axum::http::header::CONTENT_TYPE, content_type);
-                if let Some(value) = headers.e_tag {
+                {
+                    let value = headers.e_tag;
                     match ::axum::http::HeaderValue::try_from(value) {
                         Ok(value) => {
                             response
@@ -251,7 +252,7 @@ pub struct GetTodoListResponseOkHeaders {
     /// The resource's current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.
     ///
     /// `ETag` response header.
-    pub e_tag: ::std::option::Option<String>,
+    pub e_tag: String,
 }
 /// Response for `GET /todo-lists/{list-id}` (operationId `getTodoList`).
 pub enum GetTodoListResponse {
@@ -272,7 +273,8 @@ impl IntoResponse for GetTodoListResponse {
                 response
                     .headers_mut()
                     .insert(::axum::http::header::CONTENT_TYPE, content_type);
-                if let Some(value) = headers.e_tag {
+                {
+                    let value = headers.e_tag;
                     match ::axum::http::HeaderValue::try_from(value) {
                         Ok(value) => {
                             response
@@ -342,7 +344,7 @@ pub struct UpdateTodoListResponseOkHeaders {
     /// The resource's current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.
     ///
     /// `ETag` response header.
-    pub e_tag: ::std::option::Option<String>,
+    pub e_tag: String,
 }
 /// Response for `PUT /todo-lists/{list-id}` (operationId `updateTodoList`).
 pub enum UpdateTodoListResponse {
@@ -365,7 +367,8 @@ impl IntoResponse for UpdateTodoListResponse {
                 response
                     .headers_mut()
                     .insert(::axum::http::header::CONTENT_TYPE, content_type);
-                if let Some(value) = headers.e_tag {
+                {
+                    let value = headers.e_tag;
                     match ::axum::http::HeaderValue::try_from(value) {
                         Ok(value) => {
                             response
@@ -610,7 +613,7 @@ pub struct CreateTodoInListResponseCreatedHeaders {
     /// The resource's current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.
     ///
     /// `ETag` response header.
-    pub e_tag: ::std::option::Option<String>,
+    pub e_tag: String,
 }
 /// Response for `POST /todo-lists/{list-id}/todos` (operationId `createTodoInList`).
 pub enum CreateTodoInListResponse {
@@ -632,7 +635,8 @@ impl IntoResponse for CreateTodoInListResponse {
                 response
                     .headers_mut()
                     .insert(::axum::http::header::CONTENT_TYPE, content_type);
-                if let Some(value) = headers.e_tag {
+                {
+                    let value = headers.e_tag;
                     match ::axum::http::HeaderValue::try_from(value) {
                         Ok(value) => {
                             response
@@ -713,7 +717,7 @@ pub struct GetTodoInListResponseOkHeaders {
     /// The resource's current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.
     ///
     /// `ETag` response header.
-    pub e_tag: ::std::option::Option<String>,
+    pub e_tag: String,
 }
 /// Response for `GET /todo-lists/{list-id}/todos/{todo-id}` (operationId `getTodoInList`).
 pub enum GetTodoInListResponse {
@@ -734,7 +738,8 @@ impl IntoResponse for GetTodoInListResponse {
                 response
                     .headers_mut()
                     .insert(::axum::http::header::CONTENT_TYPE, content_type);
-                if let Some(value) = headers.e_tag {
+                {
+                    let value = headers.e_tag;
                     match ::axum::http::HeaderValue::try_from(value) {
                         Ok(value) => {
                             response
@@ -804,7 +809,7 @@ pub struct UpdateTodoInListResponseOkHeaders {
     /// The resource's current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.
     ///
     /// `ETag` response header.
-    pub e_tag: ::std::option::Option<String>,
+    pub e_tag: String,
 }
 /// Response for `PUT /todo-lists/{list-id}/todos/{todo-id}` (operationId `updateTodoInList`).
 pub enum UpdateTodoInListResponse {
@@ -827,7 +832,8 @@ impl IntoResponse for UpdateTodoInListResponse {
                 response
                     .headers_mut()
                     .insert(::axum::http::header::CONTENT_TYPE, content_type);
-                if let Some(value) = headers.e_tag {
+                {
+                    let value = headers.e_tag;
                     match ::axum::http::HeaderValue::try_from(value) {
                         Ok(value) => {
                             response

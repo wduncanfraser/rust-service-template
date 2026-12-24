@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  version: 0.2.0
+  version: 0.2.1
   title: Todo
   description: Todo API for the service templates
 servers:
@@ -701,6 +701,7 @@ components:
   headers:
     ETag:
       description: 'The resource''s current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.'
+      required: true
       schema:
         type: string
         example: '"3"'
