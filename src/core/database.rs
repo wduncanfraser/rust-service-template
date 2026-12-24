@@ -17,9 +17,21 @@ pub fn pool(config: &Database) -> Result<PgPool, sqlx::Error> {
     let options = PgConnectOptions::from_str(&config.url)?
         .username(&config.user)
         .password(config.password.expose());
-    Ok(PgPoolOptions::new()
+    Ok(pool_with(options, config))
+}
+
+/// [`pool`], connecting with `options` rather than `config`'s URL and credentials.
+///
+/// A caller waits at most `acquire_timeout` for a connection, and every connection sets Postgres's
+/// `statement_timeout`, so a slow or stalled database fails calls instead of queueing them. Either
+/// failure is an unexpected repository error, so a request answers it with a 500.
+#[must_use]
+pub fn pool_with(options: PgConnectOptions, config: &Database) -> PgPool {
+    let statement_timeout = config.statement_timeout.as_millis().to_string();
+    PgPoolOptions::new()
         .max_connections(config.pool_size)
-        .connect_lazy_with(options))
+        .acquire_timeout(config.acquire_timeout)
+        .connect_lazy_with(options.options([("statement_timeout", statement_timeout.as_str())]))
 }
 
 /// Begins a read-only transaction in which every statement sees the same snapshot.

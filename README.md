@@ -20,7 +20,7 @@ and todos within them).
 - **Observability:** `tracing` for JSON logs and spans, exported as OpenTelemetry spans through
   [tracing-opentelemetry](https://github.com/tokio-rs/tracing-opentelemetry) (OTLP, off by default);
   [OpenTelemetry](https://github.com/open-telemetry/opentelemetry-rust) metrics, scraped on `/metrics` or pushed over
-  OTLP, with process and Tokio runtime metrics; `/health`.
+  OTLP, with process and Tokio runtime metrics; `/health/live` and `/health/ready`.
 - **Tests:** unit tests next to the code; integration tests against real containers with
   [testcontainers](https://github.com/testcontainers/testcontainers-rs).
 - **Toolchain:** pinned in `rust-toolchain.toml`.
@@ -34,7 +34,7 @@ src/                  the service
   app.rs              the router, its middleware, and startup wiring
   http/               Problem Details, request ids, access log, rejection rewrite, paging parameters, Swagger UI
   authn/              sessions, signed cookies, Discord OAuth, /login /callback /logout /sessions
-  telemetry/          logs, traces and metrics setup, the server span and HTTP metrics, /health and /metrics
+  telemetry/          logs, traces and metrics setup, the server span and HTTP metrics, /health/* and /metrics
   core/               shared building blocks: connection pool, paging, repository and service errors,
                       validation, authorization
   todo_list/, todo/   feature modules: domain types, repositories, services and API handlers
@@ -60,6 +60,8 @@ Environment variables; unset ones take the defaults.
 | `DATABASE_USER` | `todo` | Database role |
 | `DATABASE_PASSWORD` | `todo` | Its password (never logged) |
 | `DATABASE_POOLSIZE` | `10` | Maximum pool connections |
+| `DATABASE_ACQUIRETIMEOUT` | `5s` | The longest a request or job waits for a pool connection; past it the call fails (a request gets a 500, and the cause is logged) |
+| `DATABASE_STATEMENTTIMEOUT` | `30s` | Postgres `statement_timeout` on every pooled connection; a statement that runs longer is cancelled, failing the call the same way |
 | `OPENFGA_APIURL` | `http://localhost:8081` | OpenFGA's gRPC endpoint |
 | `OPENFGA_STORENAME` | `todo` | The store to use when `OPENFGA_STOREID` is unset |
 | `OPENFGA_STOREID` | unset | The store to use; set it in any shared environment |
@@ -374,11 +376,19 @@ within a day of expiry refreshes the tokens and re-issues the cookie. Handlers r
   only) and Tokio runtime metrics. They're served in Prometheus format at `/metrics` by default;
   `OTEL_METRICS_EXPORTER=otlp` pushes them to the OTLP endpoint instead (every 60 s, `OTEL_METRIC_EXPORT_INTERVAL`),
   and `prometheus,otlp` does both.
-- **Health.** `/health` pings Postgres and Redis, and asks OpenFGA for the store's model (2 s timeout each): 200 with
-  `{"status":"up","details":{"postgres":{"status":"up"},"redis":{"status":"up"},"openfga":{"status":"up"}}}`, or 503
-  with the failing check `down`. Results are reused for a second, so a burst of probes can't hammer the dependencies.
-  Failures are logged, never returned. The service starts while any of them is down: each is connected on first use,
-  and `/health` reports unready until all three answer.
+- **Health.** `/health/ready` pings Postgres and Redis, and asks OpenFGA for the store's model (2 s timeout each): 200
+  with `{"status":"up","details":{"postgres":{"status":"up"},"redis":{"status":"up"},"openfga":{"status":"up"}}}`, or
+  503 with the failing check `down`. Results are reused for a second, so a burst of probes can't hammer the
+  dependencies. Failures are logged, never returned. The service starts while any of them is down: each is connected
+  on first use, and `/health/ready` reports unready until all three answer. `/health/live` checks no dependency: it
+  answers 200 with `{"status":"up"}` while the process serves HTTP.
+- **Kubernetes probes.** Point the `livenessProbe` at `/health/live`, and the `readinessProbe` (and a `startupProbe`, if
+  you use one) at `/health/ready`. A Postgres, Redis or OpenFGA outage then takes replicas out of the load balancer
+  instead of restarting them, which wouldn't bring the dependency back. Database waits are bounded too
+  (`DATABASE_ACQUIRETIMEOUT`, `DATABASE_STATEMENTTIMEOUT` in [Configuration](#configuration)), so requests fail fast
+  while Postgres is down rather than queueing. A statement that's long by design, such as a backfill run as a job,
+  raises its own limit inside its transaction (`SET LOCAL statement_timeout = '10min'`) instead of loosening the default
+  for every request.
 
 **Span export is off by default.** The template ships no tracing backend; choosing one belongs to whatever deploys the
 service. Spans and trace ids exist either way (they're in the logs), but go nowhere until you opt in:

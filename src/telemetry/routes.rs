@@ -1,4 +1,4 @@
-//! `GET /health` and `GET /metrics`.
+//! `GET /health/live`, `GET /health/ready` and `GET /metrics`.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,7 +24,7 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a health result is reused, so a burst of probes can't hammer the dependencies.
 const CACHE_FOR: Duration = Duration::from_secs(1);
 
-/// What `/health` checks and `/metrics` reports.
+/// What `/health/ready` checks and `/metrics` reports.
 #[derive(Clone)]
 pub struct Monitoring {
     metrics: Metrics,
@@ -98,7 +98,7 @@ impl Monitoring {
     }
 }
 
-/// The `/health` body. Failures are logged, never returned.
+/// The `/health/ready` body. Failures are logged, never returned.
 #[derive(Debug, Clone, Serialize)]
 struct Health {
     status: Status,
@@ -145,17 +145,31 @@ async fn check<E: std::error::Error + 'static>(name: &str, ping: impl Future<Out
     Check { status }
 }
 
-/// `GET /health`: 200 when Postgres, Redis and OpenFGA all answer, else 503.
+/// `GET /health/live`: 200 whenever the process answers HTTP. It checks no dependency, so an outage takes the
+/// service out of rotation (readiness) instead of getting it restarted.
+///
+/// `GET /health/ready`: 200 when Postgres, Redis and OpenFGA all answer, else 503.
 ///
 /// `GET /metrics`: every metric, in Prometheus text format (404 if `prometheus` isn't a metrics exporter).
 pub fn routes(monitoring: Monitoring) -> Router {
     Router::new()
-        .route("/health", get(health))
+        .route("/health/live", get(live))
+        .route("/health/ready", get(ready))
         .route("/metrics", get(metrics))
         .with_state(monitoring)
 }
 
-async fn health(State(monitoring): State<Monitoring>) -> Response {
+/// The `/health/live` body.
+#[derive(Debug, Serialize)]
+struct Live {
+    status: Status,
+}
+
+async fn live() -> Response {
+    axum::Json(Live { status: Status::Up }).into_response()
+}
+
+async fn ready(State(monitoring): State<Monitoring>) -> Response {
     let health = monitoring.health().await;
     let status = if matches!(health.status, Status::Up) {
         StatusCode::OK

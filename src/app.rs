@@ -62,8 +62,8 @@ pub enum StartupError {
 impl AppState {
     /// Builds the services. Instruments are created from `metrics`.
     ///
-    /// It doesn't wait for Postgres, Redis or OpenFGA: each is connected on first use, and `/health` reports the
-    /// service unready until all three answer. Call it inside the Tokio runtime, which the lazy connections use.
+    /// It doesn't wait for Postgres, Redis or OpenFGA: each is connected on first use, and `/health/ready` reports
+    /// the service unready until all three answer. Call it inside the Tokio runtime, which the lazy connections use.
     ///
     /// # Errors
     ///
@@ -107,8 +107,8 @@ impl AppState {
 ///
 /// Request flow: server span and metrics → request id → panic recovery → access log → CORS → routes. Under
 /// `/api/v1`: session check (401 without one) → body limit (413) → the generated router (request validation, then the
-/// handler), whose rejections are rewritten into the contract's Problem Details. `/health` and `/metrics` need
-/// no session.
+/// handler), whose rejections are rewritten into the contract's Problem Details. `/health/live`, `/health/ready` and
+/// `/metrics` need no session.
 pub fn router(state: AppState) -> Router {
     let request_metrics = RequestMetrics::new(state.monitoring.metrics().meter());
     let api = todo_api::build_router(state.todo_lists, state.todos)
