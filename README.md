@@ -423,6 +423,7 @@ own [cargo-chef](https://github.com/LukeMathWalker/cargo-chef) layer, so a code 
 `.github/workflows/delivery.yml` runs:
 
 - yamllint, actionlint and the Redocly contract lint;
+- the API [breaking-change check](#api-versioning) against `main`;
 - rustfmt and clippy (warnings are errors);
 - unit and integration tests in one run with coverage ([cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov);
   the generated API code is left out), uploaded to Codecov (`codecov.yml`; needs a `CODECOV_TOKEN` secret);
@@ -446,14 +447,44 @@ updates, updates without that metadata (such as compose image bumps) and all oth
 ([GitHub Marketplace](https://github.com/marketplace/mergify)); without it, `.mergify.yml` is inert and PRs merge by
 hand.
 
-Container images are pinned in `compose.yaml` and the Dockerfiles, which Dependabot updates, and copied into
-integration tests (`tests/`) and the workflow's `services:`, which it can't see. `scripts/check-image-pins.sh` fails CI
-(`lint-image-pins`) when a copy's tag differs. On Dependabot PRs, `.github/workflows/dependabot-fixups.yml` runs it with
-`--fix` and pushes the result to the PR branch, so CI tests the new image. It pushes with a token stored as the
-Dependabot secret `DEPENDABOT_PUSH_TOKEN` (Settings → Secrets and variables → Dependabot; a fine-grained token with
-**Contents: read and write** on this repo), because a push made with the default `GITHUB_TOKEN` doesn't re-run CI.
-Without the secret the workflow skips with a warning; run `scripts/check-image-pins.sh --fix` on the PR branch and push
-instead.
+Container images are pinned in `compose.yaml` and the Dockerfiles, which Dependabot updates (the contract tooling image
+`redocly/cli` too, as a `compose.yaml` service under a `tools` profile that `docker compose up` never starts;
+`contracts/lint.sh` and `contracts/build.sh` read its tag from there), and copied into integration tests (`tests/`) and
+the workflow's `services:`, which it can't see. `scripts/check-image-pins.sh` fails CI (`lint-image-pins`) when a copy's
+tag differs. On Dependabot PRs, `.github/workflows/dependabot-fixups.yml` runs it with `--fix` and pushes the result to
+the PR branch, so CI tests the new image. It pushes with a token stored as the Dependabot secret `DEPENDABOT_PUSH_TOKEN`
+(Settings → Secrets and variables → Dependabot; a fine-grained token with **Contents: read and write** on this repo),
+because a push made with the default `GITHUB_TOKEN` doesn't re-run CI. Without the secret the workflow skips with a
+warning; run `scripts/check-image-pins.sh --fix` on the PR branch and push instead.
+
+## API versioning
+
+The API is versioned by path: `/api/v1` is the published version. Within a version, changes must be backward compatible:
+
+- **Allowed:** new endpoints, new optional request fields and parameters, new response fields, and new enum values.
+  Clients must ignore response fields they don't know and tolerate enum values they don't know.
+- **Breaking:** removing or renaming anything, making a request field or parameter required, tightening a constraint (a
+  shorter `maxLength`, a narrower pattern), changing a type, or removing an enum value.
+
+CI enforces this. The `api-breaking-changes` job compares each PR's bundled contract (`api/openapi/todo.yaml`) with
+`main` using [oasdiff](https://github.com/oasdiff/oasdiff), and fails on a breaking change; possible breaks it isn't
+sure of are reported as warnings. To run the same check locally:
+
+```bash
+git show origin/main:api/openapi/todo.yaml > /tmp/base.yaml
+docker run --rm -v /tmp:/base -v "$PWD":/spec -w /spec tufin/oasdiff \
+  breaking /base/base.yaml api/openapi/todo.yaml --fail-on ERR
+```
+
+A breaking change ships as a new path version (`/api/v2`), served alongside `v1`. Mark the operations it replaces
+`deprecated: true` in the contract, and have their responses carry the `Deprecation`
+([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)) and `Sunset` ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594))
+headers, so clients see the date `v1` goes away. Remove `v1` only after that date. That removal is the one intended
+break: it's coordinated with the API's clients, and merged by a repository admin overriding the check. The template
+ships no `v2` and no deprecation headers; these are the steps to follow when one is needed.
+
+`info.version` in the contract is its semantic version: bump the minor version for an additive change and the patch
+version for a documentation-only one, in the same PR.
 
 ## API Behavior
 
