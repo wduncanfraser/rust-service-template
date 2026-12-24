@@ -352,7 +352,7 @@ async fn cors_allows_the_configured_hosts(cx: TestContext) {
     assert_eq!(other.header("access-control-allow-origin"), "", "{other:?}");
 
     // A request from another origin is served, without CORS headers: the browser enforces CORS.
-    let request = Request::get("/health")
+    let request = Request::get("/health/live")
         .header("origin", "https://evil.example")
         .body(Body::empty())
         .expect("request");

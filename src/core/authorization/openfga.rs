@@ -53,7 +53,7 @@ pub enum OpenFgaSetupError {
 /// [`AuthorizationService`] backed by an OpenFGA store.
 ///
 /// The store and its latest authorization model are resolved on first use rather than at startup, so the service
-/// starts while OpenFGA is down or not yet provisioned; `/health` reports it unready until they resolve (see
+/// starts while OpenFGA is down or not yet provisioned; `/health/ready` reports it unready until they resolve (see
 /// [`Self::ping`]). A failed resolution fails that call and is retried by the next one. Once resolved they're
 /// pinned for every request: provisioning a new model version takes effect at the next start.
 #[derive(Debug, Clone)]

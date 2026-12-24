@@ -58,12 +58,12 @@ Cargo workspace:
     (`/login`, `/callback`, `/logout`, `/sessions`) and `require_session`.
   - `telemetry/`: `init` (JSON logs; tracer and meter providers from `OTEL_*`; process and Tokio metrics), `Metrics`
     (the meter and the `/metrics` registry), `http` (`trace`: the server span and `http.server.request.duration`;
-    `record_route`), `SpanMetricsLayer` (DB spans → `db.client.operation.duration`), and `routes` (`/health`,
-    `/metrics`, the pool gauges, with `Monitoring`).
-  - `core/`: `database` (pool, `begin_read_snapshot`), `page` (`PageRequest`, `Page<T>`), `repository`
-    (`RepositoryError`/`RepositoryResult`, `expect_one`, `set_local_lock_timeout`), `service` (`Unexpected`),
-    `validation` (`Validator`, rules such as `item_name()`), `authorization` (`AuthorizationService`,
-    `OpenFgaAuthorizationService`).
+    `record_route`), `SpanMetricsLayer` (DB spans → `db.client.operation.duration`), and `routes` (`/health/live`,
+    `/health/ready`, `/metrics`, the pool gauges, with `Monitoring`).
+  - `core/`: `database` (pool with `DATABASE_ACQUIRETIMEOUT` and `statement_timeout`, `begin_read_snapshot`), `page`
+    (`PageRequest`, `Page<T>`), `repository` (`RepositoryError`/`RepositoryResult`, `expect_one`,
+    `set_local_lock_timeout`), `service` (`Unexpected`), `validation` (`Validator`, rules such as `item_name()`),
+    `authorization` (`AuthorizationService`, `OpenFgaAuthorizationService`).
   - `todo_list/`, `todo/`: feature modules, each with `domain` (stored type, `...ForSave`, `...ForCreate`,
     `...ForUpdate` with `validate()`), `repository`, `service` and `api` (the generated trait implementation:
     contract ↔ domain mapping, service errors → `Problem`).
