@@ -107,8 +107,10 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
   `from_repository`): there is deliberately no `From<RepositoryError>`, so a missing row can't silently become
   `Unexpected`. `?` works for `sqlx::Error` and `AuthorizationFailure` (both `Unexpected`).
 - `fga/authorization-model.fga` is the model's source of truth. Relations are assigned on `todo_list` only; a todo
-  inherits through `parent_list`. `DeleteTuplesJobHandler` runs `delete_all_tuples_for`, which deletes whatever tuples
-  exist, so per-todo relations need no change there.
+  inherits through `parent_list`. `DeleteTuplesJobHandler` runs `delete_all_tuples_for`. It deletes the links pointing
+  at the resource first, derived from the pinned model by `child_links` (`core/authorization/child_links.rs`), so a
+  new relation in the model needs no code change; it cleans one level only. A list delete cascades its todos in the
+  database but cleans up tuples for the list only, so per-todo relations would be left behind.
 - `Resource`, `Permission`, `Relation` and `Tuple` are enums: a new resource type or permission is a new variant, and
   the OpenFGA mapping (`openfga.rs`) must handle it. `parent_list` tuples put the child todo in the object and the
   list in the user (`todo:<id>#parent_list@todo_list:<id>`).
