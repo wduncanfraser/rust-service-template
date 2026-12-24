@@ -48,6 +48,7 @@ async fn starts_while_dependencies_are_down(cx: TestContext) {
     let config = Config::from_lookup(|name| {
         match name {
             "AUTHENTICATION_OAUTH_CLIENTID" | "AUTHENTICATION_OAUTH_CLIENTSECRET" => "x",
+            "AUTHENTICATION_SESSIONSIGNINGKEY" => crate::http_support::SIGNING_KEY,
             "DATABASE_URL" => "postgres://127.0.0.1:1/todo?connect_timeout=1",
             "REDIS_HOST" | "OPENFGA_STORENAME" => "127.0.0.1",
             "REDIS_PORT" => "1",

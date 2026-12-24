@@ -22,6 +22,7 @@ fn small_pool(cx: &TestContext) -> sqlx::PgPool {
     let config = Config::from_lookup(|name| {
         match name {
             "AUTHENTICATION_OAUTH_CLIENTID" | "AUTHENTICATION_OAUTH_CLIENTSECRET" => "x",
+            "AUTHENTICATION_SESSIONSIGNINGKEY" => crate::http_support::SIGNING_KEY,
             "DATABASE_POOLSIZE" => "1",
             "DATABASE_ACQUIRETIMEOUT" => "300ms",
             "DATABASE_STATEMENTTIMEOUT" => "200ms",
