@@ -8,6 +8,7 @@
 //! shared on their own. Adding that is a model change: give `type todo` its own relations and union them
 //! with the inherited ones.
 
+mod child_links;
 mod jobs;
 mod openfga;
 

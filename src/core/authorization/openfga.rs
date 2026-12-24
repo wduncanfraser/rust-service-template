@@ -5,6 +5,7 @@ use openfga_client::client::{
     ConflictBehavior, OpenFgaClient, OpenFgaServiceClient, ReadAuthorizationModelsRequest, ReadRequestTupleKey,
     TupleKey, TupleKeyWithoutCondition, WriteOptions,
 };
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use openfga_client::tonic::transport::{Channel, Endpoint};
@@ -12,9 +13,9 @@ use tokio::sync::OnceCell;
 use tracing::{Instrument as _, Span};
 use uuid::Uuid;
 
+use super::child_links::{ChildLink, child_links};
 use super::{
-    AuthorizationFailure, AuthorizationService, CheckError, Forbidden, Permission, Relation, Resource, ResourceType,
-    Tuple,
+    AuthorizationFailure, AuthorizationService, CheckError, Forbidden, Permission, Resource, ResourceType, Tuple,
 };
 use crate::config;
 
@@ -60,7 +61,15 @@ pub struct OpenFgaAuthorizationService {
     service: OpenFgaServiceClient<Channel>,
     store_name: String,
     store_id: Option<String>,
-    client: Arc<OnceCell<OpenFgaClient<Channel>>>,
+    pinned: Arc<OnceCell<Pinned>>,
+}
+
+/// The client for the pinned store and model, and the [`ChildLink`]s the model declares, keyed by the type they point
+/// at.
+#[derive(Debug)]
+struct Pinned {
+    client: OpenFgaClient<Channel>,
+    child_links: HashMap<String, Vec<ChildLink>>,
 }
 
 impl OpenFgaAuthorizationService {
@@ -79,7 +88,7 @@ impl OpenFgaAuthorizationService {
             service: OpenFgaServiceClient::new(endpoint.connect_lazy()),
             store_name: config.store_name.clone(),
             store_id: config.store_id.clone(),
-            client: Arc::default(),
+            pinned: Arc::default(),
         })
     }
 
@@ -105,13 +114,18 @@ impl OpenFgaAuthorizationService {
 
     /// The client for the pinned store and model, resolving them on first use.
     async fn client(&self) -> Result<&OpenFgaClient<Channel>, AuthorizationFailure> {
-        self.client
+        Ok(&self.pinned().await?.client)
+    }
+
+    /// The pinned store and model, resolving them on first use.
+    async fn pinned(&self) -> Result<&Pinned, AuthorizationFailure> {
+        self.pinned
             .get_or_try_init(|| self.resolve())
             .await
             .map_err(|e| AuthorizationFailure::new("resolve the store and model", e))
     }
 
-    async fn resolve(&self) -> Result<OpenFgaClient<Channel>, OpenFgaSetupError> {
+    async fn resolve(&self) -> Result<Pinned, OpenFgaSetupError> {
         let mut service = self.service.clone();
         let store_id = match &self.store_id {
             Some(id) => id.clone(),
@@ -143,7 +157,10 @@ impl OpenFgaAuthorizationService {
             .next()
             .ok_or_else(|| OpenFgaSetupError::NoModel(store_id.clone()))?;
 
-        Ok(service.into_client(&store_id, &latest.id))
+        Ok(Pinned {
+            client: service.into_client(&store_id, &latest.id),
+            child_links: child_links(&latest),
+        })
     }
 
     async fn allowed(
@@ -290,17 +307,18 @@ impl AuthorizationService for OpenFgaAuthorizationService {
         let object = format!("{}:{id}", resource_type.model_name());
         let span = tracing::info_span!("openfga.deleteAllTuplesFor", otel.kind = "client", otel.status_code = tracing::field::Empty, openfga.object = %object);
         traced(span, async {
-            // First the links pointing at the resource (its todos' parent_list). This is the large set, and
-            // none of it grants access to the resource itself.
-            if resource_type == ResourceType::TodoList {
-                let links = self
+            // First the links pointing at the resource from other resources (e.g. its todos' parent_list),
+            // derived from the model. This is the large set, and none of it grants access to the resource itself.
+            let links = self.pinned().await?.child_links.get(resource_type.model_name());
+            for link in links.into_iter().flatten() {
+                let tuples = self
                     .read_all(ReadRequestTupleKey {
-                        user: object.clone(),
-                        relation: Relation::ParentList.name().to_owned(),
-                        object: format!("{}:", ResourceType::Todo.model_name()),
+                        user: link.user(&object),
+                        relation: link.relation.clone(),
+                        object: format!("{}:", link.object_type),
                     })
                     .await?;
-                self.delete_chunked(links).await?;
+                self.delete_chunked(tuples).await?;
             }
             // Then the relations held on the resource, reached only once the links are gone, so a partial
             // failure never removes the caller's own grant first.
@@ -404,6 +422,7 @@ fn without_condition(key: TupleKey) -> TupleKeyWithoutCondition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::authorization::Relation;
 
     #[test]
     fn parent_links_put_the_child_in_the_object() {
