@@ -1,0 +1,14 @@
+---
+name: If-Match
+in: header
+required: false
+description: >-
+  Makes the change conditional on the resource's version (RFC 9110). Send the `ETag` from the response the client
+  last read, or `*` to require only that the resource exists. Comparison is strong, so a weak tag (`W/"3"`) never
+  matches. If no listed tag matches the current version, nothing changes and the response is a 412. Without the
+  header, the change applies whatever the version.
+schema:
+  type: string
+  minLength: 1
+  maxLength: 1024
+  pattern: '^(\*|(W/)?"[^"\s]*"( *, *(W/)?"[^"\s]*")*)$'

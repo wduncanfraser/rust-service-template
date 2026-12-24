@@ -10,12 +10,14 @@ use todo_api::types::{
     UpdateTodoRequest,
 };
 use todo_api::{
-    CreateTodoInListResponse, CreateTodoListResponse, DeleteTodoInListResponse, DeleteTodoListResponse,
-    GetTodoInListResponse, GetTodoListResponse, ListTodoListsServerResponse, ListTodosInListServerResponse,
-    TodoListsApi, UpdateTodoInListResponse, UpdateTodoListResponse,
+    CreateTodoInListResponse, CreateTodoListResponse, CreateTodoListResponseCreatedHeaders, DeleteTodoInListResponse,
+    DeleteTodoListResponse, GetTodoInListResponse, GetTodoListResponse, GetTodoListResponseOkHeaders,
+    ListTodoListsServerResponse, ListTodosInListServerResponse, TodoListsApi, UpdateTodoInListResponse,
+    UpdateTodoListResponse, UpdateTodoListResponseOkHeaders,
 };
 
 use crate::core::idempotency::Outcome;
+use crate::http::etag::{etag, parse_if_match};
 use crate::http::handler::{respond, user};
 use crate::http::idempotency;
 use crate::http::page::{page_request, pagination};
@@ -76,7 +78,10 @@ impl TodoListsApi for TodoListsHandler {
                 Outcome::Created(list) => contract(list),
                 Outcome::Replayed(response) => idempotency::replayed(&response)?,
             };
-            Ok::<_, Problem>(CreateTodoListResponse::Created(body))
+            let headers = CreateTodoListResponseCreatedHeaders {
+                e_tag: etag(body.version),
+            };
+            Ok::<_, Problem>(CreateTodoListResponse::Created(body, headers))
         })
     }
 
@@ -85,12 +90,20 @@ impl TodoListsApi for TodoListsHandler {
             let user = user()?;
             let id = parse_id(&list_id, todo_list_not_found)?;
             let list = self.todo_lists.get(&user, id).await.map_err(problem)?;
-            Ok::<_, Problem>(GetTodoListResponse::Ok(contract(list)))
+            let headers = GetTodoListResponseOkHeaders {
+                e_tag: etag(list.version),
+            };
+            Ok::<_, Problem>(GetTodoListResponse::Ok(contract(list), headers))
         })
     }
 
     /// A `null` or absent description clears it.
-    async fn update_todo_list(&self, list_id: String, body: UpdateTodoListRequest) -> UpdateTodoListResponse {
+    async fn update_todo_list(
+        &self,
+        list_id: String,
+        if_match: Option<String>,
+        body: UpdateTodoListRequest,
+    ) -> UpdateTodoListResponse {
         respond!({
             let user = user()?;
             let id = parse_id(&list_id, todo_list_not_found)?;
@@ -99,16 +112,26 @@ impl TodoListsApi for TodoListsHandler {
                 name: body.name,
                 description: body.description.flatten(),
             };
-            let list = self.todo_lists.update(&user, input).await.map_err(problem)?;
-            Ok::<_, Problem>(UpdateTodoListResponse::Ok(contract(list)))
+            let list = self
+                .todo_lists
+                .update(&user, input, parse_if_match(if_match.as_deref()).as_ref())
+                .await
+                .map_err(problem)?;
+            let headers = UpdateTodoListResponseOkHeaders {
+                e_tag: etag(list.version),
+            };
+            Ok::<_, Problem>(UpdateTodoListResponse::Ok(contract(list), headers))
         })
     }
 
-    async fn delete_todo_list(&self, list_id: String) -> DeleteTodoListResponse {
+    async fn delete_todo_list(&self, list_id: String, if_match: Option<String>) -> DeleteTodoListResponse {
         respond!({
             let user = user()?;
             let id = parse_id(&list_id, todo_list_not_found)?;
-            self.todo_lists.delete(&user, id).await.map_err(problem)?;
+            self.todo_lists
+                .delete(&user, id, parse_if_match(if_match.as_deref()).as_ref())
+                .await
+                .map_err(problem)?;
             Ok::<_, Problem>(DeleteTodoListResponse::NoContent)
         })
     }
@@ -140,13 +163,19 @@ impl TodoListsApi for TodoListsHandler {
         &self,
         list_id: String,
         todo_id: String,
+        if_match: Option<String>,
         body: UpdateTodoRequest,
     ) -> UpdateTodoInListResponse {
-        todo::api::update_in_list(&self.todos, &list_id, &todo_id, body).await
+        todo::api::update_in_list(&self.todos, &list_id, &todo_id, if_match.as_deref(), body).await
     }
 
-    async fn delete_todo_in_list(&self, list_id: String, todo_id: String) -> DeleteTodoInListResponse {
-        todo::api::delete_in_list(&self.todos, &list_id, &todo_id).await
+    async fn delete_todo_in_list(
+        &self,
+        list_id: String,
+        todo_id: String,
+        if_match: Option<String>,
+    ) -> DeleteTodoInListResponse {
+        todo::api::delete_in_list(&self.todos, &list_id, &todo_id, if_match.as_deref()).await
     }
 }
 
@@ -156,6 +185,7 @@ fn problem(error: TodoListError) -> Problem {
         TodoListError::Forbidden(forbidden) => Problem::forbidden(&forbidden),
         TodoListError::Invalid(errors) => Problem::validation_failed(&errors),
         TodoListError::IdempotencyKeyReused => Problem::idempotency_key_reused(),
+        TodoListError::PreconditionFailed(_) => Problem::precondition_failed(),
         TodoListError::Unexpected(error) => Problem::unexpected(&error),
     }
 }
@@ -173,5 +203,6 @@ fn contract(list: TodoList) -> TodoListResponse {
         created_by: list.created_by_user_id,
         created_at: list.created_at,
         updated_at: list.updated_at,
+        version: list.version,
     }
 }

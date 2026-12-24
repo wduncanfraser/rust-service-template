@@ -16,7 +16,9 @@ use crate::support::{Test, TestContext, tests};
 
 pub fn tests() -> Vec<Test> {
     tests![
-        upsert_inserts_then_updates,
+        insert_then_update_increments_the_version,
+        insert_never_overwrites_an_existing_id,
+        update_is_guarded_by_the_version_read,
         get_unknown_id_is_not_found,
         delete_removes_the_list_and_its_todos,
         delete_unknown_id_is_not_found,
@@ -43,10 +45,10 @@ pub async fn insert_list(pool: &PgPool, name: &str) -> TodoList {
         created_by_user_id: "user-1".to_owned(),
     };
     let mut conn = pool.acquire().await.expect("connection");
-    repository::upsert(&mut conn, &list).await.expect("insert list")
+    repository::insert(&mut conn, &list).await.expect("insert list")
 }
 
-async fn upsert_inserts_then_updates(cx: TestContext) {
+async fn insert_then_update_increments_the_version(cx: TestContext) {
     let mut conn = cx.pool.acquire().await.expect("connection");
     let new = TodoListForSave {
         id: Uuid::new_v4(),
@@ -54,7 +56,8 @@ async fn upsert_inserts_then_updates(cx: TestContext) {
         description: Some("Weekly".to_owned()),
         created_by_user_id: "user-1".to_owned(),
     };
-    let inserted = repository::upsert(&mut conn, &new).await.expect("insert");
+    let inserted = repository::insert(&mut conn, &new).await.expect("insert");
+    assert_eq!(inserted.version, 1);
     assert_eq!(
         (inserted.id, inserted.name.as_str(), inserted.description.as_deref()),
         (new.id, "Shopping", Some("Weekly"))
@@ -66,7 +69,10 @@ async fn upsert_inserts_then_updates(cx: TestContext) {
         description: None,
         ..new.clone()
     };
-    let updated = repository::upsert(&mut conn, &change).await.expect("update");
+    let updated = repository::update(&mut conn, &change, inserted.version)
+        .await
+        .expect("update");
+    assert_eq!(updated.version, 2);
     assert_eq!(
         (updated.name.as_str(), updated.description.as_deref()),
         ("Groceries", None)
@@ -74,6 +80,37 @@ async fn upsert_inserts_then_updates(cx: TestContext) {
     assert_eq!(updated.created_at, inserted.created_at);
     assert!(updated.updated_at >= inserted.updated_at);
     assert_eq!(updated.created_by_user_id, "user-1");
+}
+
+async fn insert_never_overwrites_an_existing_id(cx: TestContext) {
+    let list = insert_list(&cx.pool, "First").await;
+    let mut conn = cx.pool.acquire().await.expect("connection");
+    let again = TodoListForSave {
+        name: "Second".to_owned(),
+        created_by_user_id: "user-2".to_owned(),
+        ..list.clone().into_save()
+    };
+    let error = repository::insert(&mut conn, &again).await.expect_err("an existing id");
+    assert!(matches!(error, RepositoryError::ConstraintViolation(_)), "{error:?}");
+    assert_eq!(repository::get(&mut conn, list.id).await.expect("get").name, "First");
+}
+
+async fn update_is_guarded_by_the_version_read(cx: TestContext) {
+    let list = insert_list(&cx.pool, "First").await;
+    let mut conn = cx.pool.acquire().await.expect("connection");
+    let change = |name: &str| TodoListForSave {
+        name: name.to_owned(),
+        ..list.clone().into_save()
+    };
+    repository::update(&mut conn, &change("Second"), 1)
+        .await
+        .expect("update");
+
+    let error = repository::update(&mut conn, &change("Third"), 1)
+        .await
+        .expect_err("a stale version");
+    assert!(matches!(error, RepositoryError::NotFound), "{error:?}");
+    assert_eq!(repository::get(&mut conn, list.id).await.expect("get").name, "Second");
 }
 
 async fn get_unknown_id_is_not_found(cx: TestContext) {
@@ -94,9 +131,9 @@ async fn delete_removes_the_list_and_its_todos(cx: TestContext) {
         todo_list_id: list.id,
         created_by_user_id: "user-1".to_owned(),
     };
-    todo_repository::upsert(&mut conn, &todo).await.expect("insert todo");
+    todo_repository::insert(&mut conn, &todo).await.expect("insert todo");
 
-    repository::delete(&mut conn, list.id).await.expect("delete");
+    repository::delete(&mut conn, list.id, None).await.expect("delete");
     assert!(matches!(
         repository::get(&mut conn, list.id).await,
         Err(RepositoryError::NotFound)
@@ -110,7 +147,7 @@ async fn delete_removes_the_list_and_its_todos(cx: TestContext) {
 async fn delete_unknown_id_is_not_found(cx: TestContext) {
     let mut conn = cx.pool.acquire().await.expect("connection");
     assert!(matches!(
-        repository::delete(&mut conn, Uuid::new_v4()).await,
+        repository::delete(&mut conn, Uuid::new_v4(), None).await,
         Err(RepositoryError::NotFound)
     ));
 }
@@ -170,7 +207,7 @@ async fn read_snapshot_hides_concurrent_writes(cx: TestContext) {
         description: None,
         created_by_user_id: "user-1".to_owned(),
     };
-    repository::upsert(&mut other, &later).await.expect("insert");
+    repository::insert(&mut other, &later).await.expect("insert");
     let after = repository::list_by_ids(&mut snapshot, &ids, page(1, 20))
         .await
         .expect("list");
@@ -203,7 +240,9 @@ async fn get_for_update_waits_for_the_lock_holder_to_commit(cx: TestContext) {
         description: None,
         created_by_user_id: list.created_by_user_id.clone(),
     };
-    repository::upsert(&mut holder, &renamed).await.expect("update");
+    repository::update(&mut holder, &renamed, list.version)
+        .await
+        .expect("update");
     holder.commit().await.expect("commit");
 
     let locked = waiter.await.expect("waiter").expect("second lock");

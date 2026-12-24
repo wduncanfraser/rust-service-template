@@ -4,6 +4,7 @@ pub mod error;
 pub mod idempotency;
 pub mod jobs;
 pub mod page;
+pub mod precondition;
 pub mod repository;
 pub mod service;
 pub mod validation;

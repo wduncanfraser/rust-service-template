@@ -313,6 +313,7 @@ async fn update_todo_list_handler<T>(
         ::axum::extract::Path<::std::collections::HashMap<String, String>>,
         ::axum::extract::rejection::PathRejection,
     >,
+    __headers: ::axum::http::HeaderMap,
     __request: ::axum::extract::Request,
 ) -> ::axum::response::Response
 where
@@ -342,6 +343,35 @@ where
             return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::INTERNAL_SERVER_ERROR);
         }
     };
+    let mut __values = __headers.get_all("If-Match").iter();
+    let if_match: ::std::option::Option<String> = match (__values.next(), __values.next()) {
+        (Some(value), None) => match value.to_str() {
+            Ok(raw) => {
+                match super::validation::decode_parameter(
+                    raw,
+                    super::validation::VALIDATION_TARGET_10_HEADER_1,
+                    "/header/If-Match",
+                    true,
+                ) {
+                    Ok(value) => Some(value),
+                    Err(rejection) => {
+                        return ::axum::response::IntoResponse::into_response(rejection);
+                    }
+                }
+            }
+            Err(_) => {
+                return ::axum::response::IntoResponse::into_response(super::validation::malformed_parameter(
+                    "/header/If-Match",
+                ));
+            }
+        },
+        (None, _) => None,
+        _ => {
+            return ::axum::response::IntoResponse::into_response(super::validation::malformed_parameter(
+                "/header/If-Match",
+            ));
+        }
+    };
     let body: UpdateTodoListRequest = match super::validation::decode_json_body::<UpdateTodoListRequest>(
         __request,
         super::validation::VALIDATION_TARGET_8_BODY,
@@ -357,7 +387,7 @@ where
         }
         Err(rejection) => return ::axum::response::IntoResponse::into_response(rejection),
     };
-    ::axum::response::IntoResponse::into_response(api.update_todo_list(list_id, body).await)
+    ::axum::response::IntoResponse::into_response(api.update_todo_list(list_id, if_match, body).await)
 }
 async fn delete_todo_list_handler<T>(
     ::axum::extract::State(api): ::axum::extract::State<T>,
@@ -365,43 +395,7 @@ async fn delete_todo_list_handler<T>(
         ::axum::extract::Path<::std::collections::HashMap<String, String>>,
         ::axum::extract::rejection::PathRejection,
     >,
-) -> ::axum::response::Response
-where
-    T: super::api::TodoListsApi + Clone + Send + Sync + 'static,
-{
-    let ::axum::extract::Path(mut __path_values) = match __path_result {
-        Ok(path) => path,
-        Err(_) => {
-            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::BAD_REQUEST);
-        }
-    };
-    let list_id: String = match __path_values.remove("list-id") {
-        Some(raw) => {
-            match super::validation::decode_parameter(
-                &raw,
-                super::validation::VALIDATION_TARGET_10_PATH_0,
-                "/path/list-id",
-                true,
-            ) {
-                Ok(value) => value,
-                Err(rejection) => {
-                    return ::axum::response::IntoResponse::into_response(rejection);
-                }
-            }
-        }
-        None => {
-            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-    ::axum::response::IntoResponse::into_response(api.delete_todo_list(list_id).await)
-}
-async fn list_todos_in_list_handler<T>(
-    ::axum::extract::State(api): ::axum::extract::State<T>,
-    __path_result: ::std::result::Result<
-        ::axum::extract::Path<::std::collections::HashMap<String, String>>,
-        ::axum::extract::rejection::PathRejection,
-    >,
-    ::axum::extract::RawQuery(__raw_query): ::axum::extract::RawQuery,
+    __headers: ::axum::http::HeaderMap,
 ) -> ::axum::response::Response
 where
     T: super::api::TodoListsApi + Clone + Send + Sync + 'static,
@@ -430,6 +424,72 @@ where
             return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::INTERNAL_SERVER_ERROR);
         }
     };
+    let mut __values = __headers.get_all("If-Match").iter();
+    let if_match: ::std::option::Option<String> = match (__values.next(), __values.next()) {
+        (Some(value), None) => match value.to_str() {
+            Ok(raw) => {
+                match super::validation::decode_parameter(
+                    raw,
+                    super::validation::VALIDATION_TARGET_12_HEADER_1,
+                    "/header/If-Match",
+                    true,
+                ) {
+                    Ok(value) => Some(value),
+                    Err(rejection) => {
+                        return ::axum::response::IntoResponse::into_response(rejection);
+                    }
+                }
+            }
+            Err(_) => {
+                return ::axum::response::IntoResponse::into_response(super::validation::malformed_parameter(
+                    "/header/If-Match",
+                ));
+            }
+        },
+        (None, _) => None,
+        _ => {
+            return ::axum::response::IntoResponse::into_response(super::validation::malformed_parameter(
+                "/header/If-Match",
+            ));
+        }
+    };
+    ::axum::response::IntoResponse::into_response(api.delete_todo_list(list_id, if_match).await)
+}
+async fn list_todos_in_list_handler<T>(
+    ::axum::extract::State(api): ::axum::extract::State<T>,
+    __path_result: ::std::result::Result<
+        ::axum::extract::Path<::std::collections::HashMap<String, String>>,
+        ::axum::extract::rejection::PathRejection,
+    >,
+    ::axum::extract::RawQuery(__raw_query): ::axum::extract::RawQuery,
+) -> ::axum::response::Response
+where
+    T: super::api::TodoListsApi + Clone + Send + Sync + 'static,
+{
+    let ::axum::extract::Path(mut __path_values) = match __path_result {
+        Ok(path) => path,
+        Err(_) => {
+            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::BAD_REQUEST);
+        }
+    };
+    let list_id: String = match __path_values.remove("list-id") {
+        Some(raw) => {
+            match super::validation::decode_parameter(
+                &raw,
+                super::validation::VALIDATION_TARGET_13_PATH_0,
+                "/path/list-id",
+                true,
+            ) {
+                Ok(value) => value,
+                Err(rejection) => {
+                    return ::axum::response::IntoResponse::into_response(rejection);
+                }
+            }
+        }
+        None => {
+            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    };
     let __q: ListTodosInListQuery = match __decode_list_todos_in_list_query(__raw_query.as_deref()) {
         Ok(query) => query,
         Err(_) => {
@@ -438,7 +498,7 @@ where
     };
     if let Some(value) = &__q.page_size {
         if let Err(rejection) = super::validation::validate_parameter(
-            super::validation::VALIDATION_TARGET_12_QUERY_1,
+            super::validation::VALIDATION_TARGET_14_QUERY_1,
             "/query/pageSize",
             value,
         ) {
@@ -447,14 +507,14 @@ where
     }
     if let Some(value) = &__q.page {
         if let Err(rejection) =
-            super::validation::validate_parameter(super::validation::VALIDATION_TARGET_13_QUERY_2, "/query/page", value)
+            super::validation::validate_parameter(super::validation::VALIDATION_TARGET_15_QUERY_2, "/query/page", value)
         {
             return ::axum::response::IntoResponse::into_response(rejection);
         }
     }
     if let Some(value) = &__q.completed {
         if let Err(rejection) = super::validation::validate_parameter(
-            super::validation::VALIDATION_TARGET_14_QUERY_3,
+            super::validation::VALIDATION_TARGET_16_QUERY_3,
             "/query/completed",
             value,
         ) {
@@ -488,7 +548,7 @@ where
         Some(raw) => {
             match super::validation::decode_parameter(
                 &raw,
-                super::validation::VALIDATION_TARGET_16_PATH_0,
+                super::validation::VALIDATION_TARGET_18_PATH_0,
                 "/path/list-id",
                 true,
             ) {
@@ -508,7 +568,7 @@ where
             Ok(raw) => {
                 match super::validation::decode_parameter(
                     raw,
-                    super::validation::VALIDATION_TARGET_17_HEADER_1,
+                    super::validation::VALIDATION_TARGET_19_HEADER_1,
                     "/header/Idempotency-Key",
                     true,
                 ) {
@@ -533,7 +593,7 @@ where
     };
     let body: CreateTodoRequest = match super::validation::decode_json_body::<CreateTodoRequest>(
         __request,
-        super::validation::VALIDATION_TARGET_15_BODY,
+        super::validation::VALIDATION_TARGET_17_BODY,
         "application/json",
         true,
         67108864usize,
@@ -568,7 +628,7 @@ where
         Some(raw) => {
             match super::validation::decode_parameter(
                 &raw,
-                super::validation::VALIDATION_TARGET_18_PATH_0,
+                super::validation::VALIDATION_TARGET_20_PATH_0,
                 "/path/list-id",
                 true,
             ) {
@@ -586,7 +646,7 @@ where
         Some(raw) => {
             match super::validation::decode_parameter(
                 &raw,
-                super::validation::VALIDATION_TARGET_19_PATH_1,
+                super::validation::VALIDATION_TARGET_21_PATH_1,
                 "/path/todo-id",
                 true,
             ) {
@@ -608,76 +668,8 @@ async fn update_todo_in_list_handler<T>(
         ::axum::extract::Path<::std::collections::HashMap<String, String>>,
         ::axum::extract::rejection::PathRejection,
     >,
+    __headers: ::axum::http::HeaderMap,
     __request: ::axum::extract::Request,
-) -> ::axum::response::Response
-where
-    T: super::api::TodoListsApi + Clone + Send + Sync + 'static,
-{
-    let ::axum::extract::Path(mut __path_values) = match __path_result {
-        Ok(path) => path,
-        Err(_) => {
-            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::BAD_REQUEST);
-        }
-    };
-    let list_id: String = match __path_values.remove("list-id") {
-        Some(raw) => {
-            match super::validation::decode_parameter(
-                &raw,
-                super::validation::VALIDATION_TARGET_21_PATH_0,
-                "/path/list-id",
-                true,
-            ) {
-                Ok(value) => value,
-                Err(rejection) => {
-                    return ::axum::response::IntoResponse::into_response(rejection);
-                }
-            }
-        }
-        None => {
-            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-    let todo_id: String = match __path_values.remove("todo-id") {
-        Some(raw) => {
-            match super::validation::decode_parameter(
-                &raw,
-                super::validation::VALIDATION_TARGET_22_PATH_1,
-                "/path/todo-id",
-                true,
-            ) {
-                Ok(value) => value,
-                Err(rejection) => {
-                    return ::axum::response::IntoResponse::into_response(rejection);
-                }
-            }
-        }
-        None => {
-            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-    let body: UpdateTodoRequest = match super::validation::decode_json_body::<UpdateTodoRequest>(
-        __request,
-        super::validation::VALIDATION_TARGET_20_BODY,
-        "application/json",
-        true,
-        67108864usize,
-    )
-    .await
-    {
-        Ok(Some(body)) => body,
-        Ok(None) => {
-            return ::axum::response::IntoResponse::into_response(super::validation::generated_contract_error());
-        }
-        Err(rejection) => return ::axum::response::IntoResponse::into_response(rejection),
-    };
-    ::axum::response::IntoResponse::into_response(api.update_todo_in_list(list_id, todo_id, body).await)
-}
-async fn delete_todo_in_list_handler<T>(
-    ::axum::extract::State(api): ::axum::extract::State<T>,
-    __path_result: ::std::result::Result<
-        ::axum::extract::Path<::std::collections::HashMap<String, String>>,
-        ::axum::extract::rejection::PathRejection,
-    >,
 ) -> ::axum::response::Response
 where
     T: super::api::TodoListsApi + Clone + Send + Sync + 'static,
@@ -724,7 +716,135 @@ where
             return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::INTERNAL_SERVER_ERROR);
         }
     };
-    ::axum::response::IntoResponse::into_response(api.delete_todo_in_list(list_id, todo_id).await)
+    let mut __values = __headers.get_all("If-Match").iter();
+    let if_match: ::std::option::Option<String> = match (__values.next(), __values.next()) {
+        (Some(value), None) => match value.to_str() {
+            Ok(raw) => {
+                match super::validation::decode_parameter(
+                    raw,
+                    super::validation::VALIDATION_TARGET_25_HEADER_2,
+                    "/header/If-Match",
+                    true,
+                ) {
+                    Ok(value) => Some(value),
+                    Err(rejection) => {
+                        return ::axum::response::IntoResponse::into_response(rejection);
+                    }
+                }
+            }
+            Err(_) => {
+                return ::axum::response::IntoResponse::into_response(super::validation::malformed_parameter(
+                    "/header/If-Match",
+                ));
+            }
+        },
+        (None, _) => None,
+        _ => {
+            return ::axum::response::IntoResponse::into_response(super::validation::malformed_parameter(
+                "/header/If-Match",
+            ));
+        }
+    };
+    let body: UpdateTodoRequest = match super::validation::decode_json_body::<UpdateTodoRequest>(
+        __request,
+        super::validation::VALIDATION_TARGET_22_BODY,
+        "application/json",
+        true,
+        67108864usize,
+    )
+    .await
+    {
+        Ok(Some(body)) => body,
+        Ok(None) => {
+            return ::axum::response::IntoResponse::into_response(super::validation::generated_contract_error());
+        }
+        Err(rejection) => return ::axum::response::IntoResponse::into_response(rejection),
+    };
+    ::axum::response::IntoResponse::into_response(api.update_todo_in_list(list_id, todo_id, if_match, body).await)
+}
+async fn delete_todo_in_list_handler<T>(
+    ::axum::extract::State(api): ::axum::extract::State<T>,
+    __path_result: ::std::result::Result<
+        ::axum::extract::Path<::std::collections::HashMap<String, String>>,
+        ::axum::extract::rejection::PathRejection,
+    >,
+    __headers: ::axum::http::HeaderMap,
+) -> ::axum::response::Response
+where
+    T: super::api::TodoListsApi + Clone + Send + Sync + 'static,
+{
+    let ::axum::extract::Path(mut __path_values) = match __path_result {
+        Ok(path) => path,
+        Err(_) => {
+            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::BAD_REQUEST);
+        }
+    };
+    let list_id: String = match __path_values.remove("list-id") {
+        Some(raw) => {
+            match super::validation::decode_parameter(
+                &raw,
+                super::validation::VALIDATION_TARGET_26_PATH_0,
+                "/path/list-id",
+                true,
+            ) {
+                Ok(value) => value,
+                Err(rejection) => {
+                    return ::axum::response::IntoResponse::into_response(rejection);
+                }
+            }
+        }
+        None => {
+            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    };
+    let todo_id: String = match __path_values.remove("todo-id") {
+        Some(raw) => {
+            match super::validation::decode_parameter(
+                &raw,
+                super::validation::VALIDATION_TARGET_27_PATH_1,
+                "/path/todo-id",
+                true,
+            ) {
+                Ok(value) => value,
+                Err(rejection) => {
+                    return ::axum::response::IntoResponse::into_response(rejection);
+                }
+            }
+        }
+        None => {
+            return ::axum::response::IntoResponse::into_response(::axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    };
+    let mut __values = __headers.get_all("If-Match").iter();
+    let if_match: ::std::option::Option<String> = match (__values.next(), __values.next()) {
+        (Some(value), None) => match value.to_str() {
+            Ok(raw) => {
+                match super::validation::decode_parameter(
+                    raw,
+                    super::validation::VALIDATION_TARGET_28_HEADER_2,
+                    "/header/If-Match",
+                    true,
+                ) {
+                    Ok(value) => Some(value),
+                    Err(rejection) => {
+                        return ::axum::response::IntoResponse::into_response(rejection);
+                    }
+                }
+            }
+            Err(_) => {
+                return ::axum::response::IntoResponse::into_response(super::validation::malformed_parameter(
+                    "/header/If-Match",
+                ));
+            }
+        },
+        (None, _) => None,
+        _ => {
+            return ::axum::response::IntoResponse::into_response(super::validation::malformed_parameter(
+                "/header/If-Match",
+            ));
+        }
+    };
+    ::axum::response::IntoResponse::into_response(api.delete_todo_in_list(list_id, todo_id, if_match).await)
 }
 /// Build an axum::Router for the `TodosApi` trait.
 pub fn todos_api_router<T>(api: T) -> ::axum::Router

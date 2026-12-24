@@ -10,6 +10,9 @@ get:
   responses:
     '200':
       description: Todo was retrieved successfully.
+      headers:
+        ETag:
+          $ref: ../components/headers/ETag.yaml
       content:
         application/json:
           schema:
@@ -30,6 +33,7 @@ put:
   parameters:
   - $ref: ../components/parameters/todo-lists/TodoListId.yaml
   - $ref: ../components/parameters/todos/TodoId.yaml
+  - $ref: ../components/parameters/IfMatch.yaml
   requestBody:
     required: true
     description: The request body for updating a Todo.
@@ -40,6 +44,9 @@ put:
   responses:
     '200':
       description: Todo was updated successfully.
+      headers:
+        ETag:
+          $ref: ../components/headers/ETag.yaml
       content:
         application/json:
           schema:
@@ -50,6 +57,8 @@ put:
       $ref: ../components/responses/Unauthorized.yaml
     '404':
       $ref: ../components/responses/NotFound.yaml
+    '412':
+      $ref: ../components/responses/PreconditionFailed.yaml
     '422':
       $ref: ../components/responses/UnprocessableEntity.yaml
     default:
@@ -62,6 +71,7 @@ delete:
   parameters:
   - $ref: ../components/parameters/todo-lists/TodoListId.yaml
   - $ref: ../components/parameters/todos/TodoId.yaml
+  - $ref: ../components/parameters/IfMatch.yaml
   responses:
     '204':
       description: Todo was deleted successfully.
@@ -71,5 +81,7 @@ delete:
       $ref: ../components/responses/Unauthorized.yaml
     '404':
       $ref: ../components/responses/NotFound.yaml
+    '412':
+      $ref: ../components/responses/PreconditionFailed.yaml
     default:
       $ref: ../components/responses/UnexpectedError.yaml

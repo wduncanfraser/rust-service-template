@@ -111,9 +111,9 @@ async fn get_through_another_list_is_not_found(cx: TestContext) {
         name: "Moved?".to_owned(),
         completed: true,
     };
-    let result = cx.todos().update(&owner, work.id, update).await;
+    let result = cx.todos().update(&owner, work.id, update, None).await;
     assert!(matches!(result, Err(TodoError::NotFound(_))), "{result:?}");
-    let result = cx.todos().delete(&owner, work.id, todo.id).await;
+    let result = cx.todos().delete(&owner, work.id, todo.id, None).await;
     assert!(matches!(result, Err(TodoError::NotFound(_))), "{result:?}");
 }
 
@@ -129,13 +129,13 @@ async fn update_completes_and_reopens(cx: TestContext) {
     };
     let completed = cx
         .todos()
-        .update(&owner, list.id, complete.clone())
+        .update(&owner, list.id, complete.clone(), None)
         .await
         .expect("complete");
     let completed_at = completed.completed_at.expect("completed");
     let again = cx
         .todos()
-        .update(&owner, list.id, complete)
+        .update(&owner, list.id, complete, None)
         .await
         .expect("complete again");
     assert_eq!(
@@ -149,7 +149,7 @@ async fn update_completes_and_reopens(cx: TestContext) {
         name: "Dishes, properly".to_owned(),
         completed: false,
     };
-    let reopened = cx.todos().update(&owner, list.id, reopen).await.expect("reopen");
+    let reopened = cx.todos().update(&owner, list.id, reopen, None).await.expect("reopen");
     assert_eq!(
         (reopened.name.as_str(), reopened.completed_at),
         ("Dishes, properly", None)
@@ -161,7 +161,7 @@ async fn delete_removes_the_todo_and_its_tuple(cx: TestContext) {
     let list = create_list(&cx, &owner, "Home").await;
     let todo = create_todo(&cx, &owner, list.id, "Dishes").await;
 
-    cx.todos().delete(&owner, list.id, todo.id).await.expect("delete");
+    cx.todos().delete(&owner, list.id, todo.id, None).await.expect("delete");
     assert_eq!(cx.job_count(DELETE_TUPLES_KIND).await, 1);
     cx.run_due_jobs().await;
     assert_eq!(cx.job_count(DELETE_TUPLES_KIND).await, 0);
@@ -174,7 +174,7 @@ async fn delete_removes_the_todo_and_its_tuple(cx: TestContext) {
         matches!(check, Err(CheckError::NotFound)),
         "parent_list tuple deleted: {check:?}"
     );
-    let result = cx.todos().delete(&owner, list.id, todo.id).await;
+    let result = cx.todos().delete(&owner, list.id, todo.id, None).await;
     assert!(matches!(result, Err(TodoError::NotFound(_))), "{result:?}");
     assert_eq!(
         cx.job_count(DELETE_TUPLES_KIND).await,
@@ -200,6 +200,7 @@ async fn list_all_covers_shared_lists_and_filters(cx: TestContext) {
                 name: done.name.clone(),
                 completed: true,
             },
+            None,
         )
         .await
         .expect("complete");

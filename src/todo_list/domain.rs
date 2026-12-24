@@ -14,6 +14,7 @@ pub struct TodoList {
     pub created_by_user_id: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub version: i64,
 }
 
 /// What the repository writes for a todo list. The database sets the timestamps.

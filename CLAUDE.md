@@ -95,6 +95,11 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
 - Paged listings (count + page) must run inside `core::database::begin_read_snapshot` (REPEATABLE READ READ ONLY);
   under READ COMMITTED the total can disagree with the rows.
 - Todo queries always match `id AND todo_list_id` (security invariant; see `todo/repository.rs`).
+- Writes are explicit: `insert` for a create (an existing id is a constraint violation, never an overwrite) and `update`
+  for an update; there's no upsert. Both write every field of the `...ForSave` model: which fields may change is a
+  domain rule, so `update` adds only `version = version + 1` and its guard, `WHERE version = $n` (the version read). No
+  row from the guarded `update` is `NotFound`, which the service treats as unexpected (a 500). `delete` takes an
+  optional version for a conditional delete.
 - Runtime-built SQL needs `sqlx::AssertSqlSafe` (sqlx 0.9 `SqlSafeStr`); avoid it outside tests.
 
 ### Services and authorization
@@ -105,6 +110,13 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
   `commit()` (a failed write drops the transaction, rolling the row back). Deletes go the other way: they enqueue a
   `DeleteTuplesJobHandler` (`DELETE_TUPLES_KIND`) on `tx`, which deletes the tuples after commit. Listings use
   `begin_read_snapshot`.
+- Updates: `get_for_update` → `precondition::check(precondition, current.version)?` (an `Option<&VersionPrecondition>`
+  from `core::precondition`, parsed from `If-Match` by `http::etag::parse_if_match`) → apply the change through the
+  domain (business rules stay in the domain, not in SQL) → the version-guarded `repository::update`. An unmet
+  precondition is `PreconditionFailed`, a variant of each module's error, which the handler maps to
+  `Problem::precondition_failed()` (412). A delete with `If-Match` reads under lock and checks the same way. Handlers
+  fill the generated `…Headers` structs with `http::etag::etag(version)`; a replayed create takes it from the stored
+  body's `version`.
 - Errors: one enum per module (`NotFound(id)`, `Forbidden`, `Invalid(ValidationErrors)`, `Unexpected`; `TodoError`
   also has `ListNotFound`). Map `CheckError` and `RepositoryError::NotFound` explicitly (`from_check`,
   `from_repository`): there is deliberately no `From<RepositoryError>`, so a missing row can't silently become
