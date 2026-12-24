@@ -1,7 +1,7 @@
 # rust-service-template
 
-A Rust web service template with an API-first (OpenAPI) design. The example domain is a small Todo API (todo lists,
-and todos within them).
+A Rust web service template with an API-first (OpenAPI) design. The example domain is a small Todo API (todo lists, and
+todos within them).
 
 ## Tech Stack
 
@@ -50,28 +50,30 @@ docs/                 topic documentation (below)
 
 ## Running Locally
 
-```bash
-# Dependencies: Postgres, Valkey, OpenFGA; then migrations and FGA provisioning
-docker compose up db valkey dbmate openfga-migrate openfga fga-provision
+1. Create a Discord application (Discord Developer Portal → Applications) with `http://localhost:8080/callback` as a
+   redirect URL.
+2. Copy `.env.example` to `.env` (it's git-ignored). Fill in the Discord credentials, and set
+   `AUTHENTICATION_SESSIONSIGNINGKEY` to a new key from `openssl rand -hex 32`.
+3. Start the dependencies (Postgres, Valkey, OpenFGA), run the migrations and provision OpenFGA:
+   ```bash
+   docker compose up db valkey dbmate openfga-migrate openfga fga-provision
+   ```
+4. Export `.env`, which a local run doesn't read, and run the service:
+   ```bash
+   set -a; . ./.env; set +a
+   make run
+   ```
+5. Open `http://localhost:8080/login` to sign in.
 
-make run              # the service
-```
+Or run everything, the service included, with `docker compose up`. Compose won't start the service without `.env`.
 
-Or run everything, the service included, with `docker compose up`.
+The service listens on `http://localhost:8080`. The API is under `/api/v1`, and Swagger UI is at `/swagger`. Compose
+publishes Postgres on 5432, Valkey on 6379 and OpenFGA on 8081. Traces are recorded but exported nowhere by default;
+[Observability](docs/observability.md#tracing) shows how to send them to an OTLP backend.
 
-The service listens on `http://localhost:8080`; the API is under `/api/v1`, and Swagger UI at `/swagger`. Compose
-publishes Postgres on 5432, Valkey on 6379 and OpenFGA's gRPC API on 8081.
-
-Signing in needs a Discord application (Discord Developer Portal → Applications) with `http://localhost:8080/callback`
-as a redirect URL. Copy `.env.example` to `.env` (git-ignored), fill in the credentials, and set
-`AUTHENTICATION_SESSIONSIGNINGKEY` to a new key from `openssl rand -hex 32`. Compose won't start the service without
-`.env`; a local run doesn't read it, so export it first: `set -a; . ./.env; set +a`.
-
-Then open `http://localhost:8080/login`.
-
-Store names aren't unique in OpenFGA. Without `OPENFGA_STOREID`, the service looks the store up by name and fails to
-start if no store, or more than one, has that name. Provisioning (`fga/provision`) creates exactly one `todo` store, so
-the name works locally; set the id anywhere else.
+Store names aren't unique in OpenFGA. Without `OPENFGA_STOREID`, the service looks the store up by name on first use,
+and the lookup fails if no store, or more than one, has that name. Provisioning (`fga/provision`) creates exactly one
+`todo` store, so the name works locally; set the id anywhere else.
 
 ## Build & Test Commands
 
@@ -134,31 +136,28 @@ template doesn't include.
 
 ## API at a glance
 
-Every error is RFC 9457 Problem Details (`application/problem+json`): `type`, `title` (the status text), `status`,
-`detail`, `instance` (`urn:request:<request id>`) and, on a 400 or 422, `errors`. The error items, request validation
-and versioning rules are in [API](docs/api.md).
+Every error is an RFC 9457 Problem Details body (`application/problem+json`). Its `type` says what kind of error it is;
+the other members and the error items are described in [API](docs/api.md#errors).
 
 | Status | `type` (under `https://example.com/errors/`) | When |
 |---|---|---|
-| 400 | `bad-request` | The request breaks the spec: malformed JSON, an unparsable parameter, a missing field, a wrong type, a name that's empty or over 255 characters, an empty description, a `pageSize` outside 1–100, an `Idempotency-Key` that's empty or over 255 characters, or an `If-Match` that isn't `*` or a list of entity tags |
-| 401 | `unauthorized` | No valid session (`Authentication required`), or sign-in failed (`/callback`) |
+| 400 | `bad-request` | The request doesn't match the contract: malformed JSON, a missing field, a wrong type, an unparsable parameter, a name that's empty or over 255 characters (code points, so an emoji counts once), an empty description, a `pageSize` outside 1–100, a `page` below 1, an `Idempotency-Key` that's empty or over 255 characters, or an `If-Match` that isn't `*` or a list of entity tags |
+| 401 | `unauthorized` | No valid session (`Authentication required`), or sign-in failed (`/callback`: a mismatched `state`, denied consent, a code Discord rejects) |
 | 403 | `forbidden` | The user can read the resource but lacks the permission: `Forbidden: missing 'can_write' on listId=<id>` |
 | 404 | `not-found` | The resource doesn't exist, the user can't read it, or the id isn't a hyphenated UUID (any case): `Todo list not found: listId=<id>` |
 | 405 | `bad-request` | The path doesn't define the method; the `Allow` header lists the ones it does |
-| 413 | `bad-request` | The body is over `SERVER_MAX_BODY_BYTES`, whether or not it declares its length |
 | 412 | `precondition-failed` | The `If-Match` doesn't match the resource's current version (see [Concurrent updates](docs/concurrency.md)) |
+| 413 | `bad-request` | The body is over `SERVER_MAX_BODY_BYTES`, whether or not it declares its length |
 | 415 | `bad-request` | The body isn't `application/json` |
-| 422 | `unprocessable-entity` | A rule the spec can't express, such as uniqueness or a date relative to now. The template has none yet: its field rules are in the spec, and the services check them again for callers that bypass HTTP |
 | 422 | `idempotency-key-reused` | The `Idempotency-Key` was already used for a different request (see [Idempotency keys](docs/idempotency.md)) |
-| 500 | `server-error` | Anything unexpected, panics included. The cause is logged, never returned. |
+| 422 | `unprocessable-entity` | A rule the contract can't express, such as uniqueness or a date relative to now. The template has none yet: its field rules are in the contract, and the services check them again for callers that bypass HTTP |
+| 500 | `server-error` | Anything unexpected, including a panic or a lock wait that times out. The cause is logged, never returned. |
 | 502 | `bad-gateway` | Discord couldn't be reached or failed during sign-in (`/callback`) |
 
-A request to `/api/v1` or `/sessions` without a valid session gets a 401, before routing; a frontend sends the user to
-`/login` itself ([Authentication](docs/authentication.md)).
-
-Every response carries `X-Request-Id`: the client's, if it sent a well-formed one (1–128 of `A-Z a-z 0-9 . _ + / = -`),
-otherwise a generated one. Every log line written during the request carries it (on the server span), including the
-access log line each request ends with.
+- **Sessions.** A request to `/api/v1` or `/sessions` without a valid session gets a 401, before routing. The service
+  never redirects to `/login`; a frontend sends the user there itself ([Authentication](docs/authentication.md)).
+- **Request ids.** Every response carries `X-Request-Id`. It's the client's, if the client sent a well-formed one (1–128
+  of `A-Z a-z 0-9 . _ + / = -`), and a generated one otherwise. Log lines written during the request carry it too.
 
 ## Documentation
 
