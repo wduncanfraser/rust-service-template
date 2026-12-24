@@ -15,7 +15,7 @@ use uuid::Uuid;
 /// The session cookie's name in tests.
 pub const COOKIE_NAME: &str = "test-session";
 /// The cookie signing key in tests, in hex.
-pub const SIGNING_KEY: &str = "00112233445566778899aabbccddeeff";
+pub const SIGNING_KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
 /// The stand-in accepts this authorization code.
 pub const GOOD_CODE: &str = "good-code";
