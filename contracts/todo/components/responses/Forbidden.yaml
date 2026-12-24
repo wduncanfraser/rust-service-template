@@ -1,0 +1,8 @@
+---
+description: >-
+  Forbidden. The user can read the resource but lacks the permission this operation needs, such as `can_write` or
+  `can_delete`. A user who can't read it at all gets a 404 instead, so its existence isn't revealed.
+content:
+  application/problem+json:
+    schema:
+      $ref: ../schemas/ProblemDetails.yaml
