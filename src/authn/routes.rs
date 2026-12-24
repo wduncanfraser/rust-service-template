@@ -1,4 +1,4 @@
-//! `/login`, `/callback`, `/logout` and `/sessions`, and the middleware that requires a session.
+//! `GET /login`, `/callback` and `/sessions`, `POST /logout`, and the middleware that requires a session.
 
 use std::sync::Arc;
 
@@ -6,7 +6,7 @@ use axum::extract::{Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
@@ -23,7 +23,6 @@ use crate::http::problem::Problem;
 const STATE_COOKIE: &str = "oauth_state";
 /// How long a login may take, from `/login` to `/callback`.
 const STATE_TTL_SECONDS: i64 = 600;
-const LOGIN_PATH: &str = "/login";
 
 tokio::task_local! {
     static CURRENT_USER: String;
@@ -67,7 +66,7 @@ impl Authenticator {
         }
     }
 
-    /// `GET /login`, `/callback`, `/logout` and `/sessions` (which requires a session).
+    /// `GET /login`, `/callback` and `/sessions` (which requires a session), and `POST /logout`.
     pub fn routes(&self) -> Router {
         let sessions = Router::new()
             .route("/sessions", get(sessions))
@@ -75,7 +74,7 @@ impl Authenticator {
         Router::new()
             .route("/login", get(login))
             .route("/callback", get(callback))
-            .route("/logout", get(logout))
+            .route("/logout", post(logout))
             .merge(sessions)
             .with_state(self.clone())
     }
@@ -202,6 +201,9 @@ async fn callback(
     (jar, redirect(&authenticator.inner.post_login_url)).into_response()
 }
 
+/// Ends the session, if there is one, and clears its cookie. It's a POST so another site can't sign the user out:
+/// `SameSite=Lax` sends the cookie on a cross-site GET navigation, not on a POST. A frontend calls it with `fetch` and
+/// routes the user itself.
 async fn logout(State(authenticator): State<Authenticator>, jar: CookieJar) -> Response {
     let id = jar
         .get(&authenticator.inner.cookie_name)
@@ -212,7 +214,7 @@ async fn logout(State(authenticator): State<Authenticator>, jar: CookieJar) -> R
         tracing::error!(error = %error, "invalidate session failed");
     }
     let jar = jar.add(authenticator.removal(&authenticator.inner.cookie_name));
-    (jar, redirect(LOGIN_PATH)).into_response()
+    (jar, StatusCode::NO_CONTENT).into_response()
 }
 
 /// What `/sessions` returns for each of the user's sessions: never the tokens.

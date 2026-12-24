@@ -21,6 +21,8 @@ pub fn tests() -> Vec<Test> {
         unauthenticated_api_calls_get_401,
         sessions_lists_the_users_sessions_without_tokens,
         logout_ends_the_session,
+        logout_without_a_session_succeeds,
+        get_logout_does_not_end_the_session,
         sessions_near_expiry_are_refreshed,
         failed_refresh_requires_signing_in_again,
     )
@@ -175,13 +177,32 @@ async fn sessions_lists_the_users_sessions_without_tokens(cx: TestContext) {
 
 async fn logout_ends_the_session(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
-    let response = client.get("/logout").await;
-    assert_eq!(response.status, 302, "{response:?}");
-    assert_eq!(response.header("location"), "/login");
+    let response = client.send(Method::POST, "/logout", None).await;
+    assert_eq!(response.status, 204, "{response:?}");
+    assert!(!response.headers.contains_key("location"), "{response:?}");
     assert!(response.set_cookie(COOKIE_NAME).expect("cleared").contains("Max-Age=0"));
 
     let after = client.get("/api/v1/todo-lists").await;
     assert_eq!(after.status, 401, "the stored session is gone: {after:?}");
+}
+
+async fn logout_without_a_session_succeeds(cx: TestContext) {
+    let response = cx.anonymous().send(Method::POST, "/logout", None).await;
+    assert_eq!(response.status, 204, "{response:?}");
+}
+
+/// A GET can't end the session, so another site can't sign the user out with a link or a top-level navigation.
+async fn get_logout_does_not_end_the_session(cx: TestContext) {
+    let client = cx.signed_in(&user()).await;
+    let response = client.get("/logout").await;
+    assert_eq!(
+        (response.status.as_u16(), response.header("allow")),
+        (405, "POST"),
+        "{response:?}"
+    );
+
+    let after = client.get("/api/v1/todo-lists").await;
+    assert_eq!(after.status, 200, "the session is still there: {after:?}");
 }
 
 async fn sessions_near_expiry_are_refreshed(cx: TestContext) {
