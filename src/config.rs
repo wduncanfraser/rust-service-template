@@ -67,8 +67,8 @@ pub struct Cors {
 pub struct Authentication {
     /// `AUTHENTICATION_SESSIONCOOKIENAME`. Default `example-cookie-id`.
     pub session_cookie_name: String,
-    /// `AUTHENTICATION_SESSIONSIGNINGKEY`: the hex-encoded HMAC key that signs session cookies. The default is a
-    /// development key: set your own anywhere else.
+    /// `AUTHENTICATION_SESSIONSIGNINGKEY`: the hex-encoded HMAC-SHA256 key that signs session cookies. Required, and
+    /// at least [`MIN_SIGNING_KEY_BYTES`] long.
     pub session_signing_key: SigningKey,
     pub oauth: OAuth,
 }
@@ -159,6 +159,22 @@ impl From<&str> for Secret {
     }
 }
 
+/// The shortest session signing key accepted: HMAC-SHA256's output length (RFC 2104).
+pub const MIN_SIGNING_KEY_BYTES: usize = 32;
+
+/// A session signing key: set, hex, and at least [`MIN_SIGNING_KEY_BYTES`] long.
+fn signing_key(value: &str) -> Result<SigningKey, String> {
+    let key = hex::decode(required(value)?).map_err(|_| "must be hex".to_owned())?;
+    if key.len() < MIN_SIGNING_KEY_BYTES {
+        return Err(format!(
+            "must be at least {MIN_SIGNING_KEY_BYTES} bytes of hex ({} characters); generate one with openssl rand \
+             -hex {MIN_SIGNING_KEY_BYTES}",
+            2 * MIN_SIGNING_KEY_BYTES
+        ));
+    }
+    Ok(SigningKey(key))
+}
+
 /// A decoded HMAC key. `Debug` prints `***`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SigningKey(Vec<u8>);
@@ -239,12 +255,7 @@ impl Config {
             },
             authentication: Authentication {
                 session_cookie_name: string(&lookup, "AUTHENTICATION_SESSIONCOOKIENAME", "example-cookie-id"),
-                session_signing_key: secret_var(
-                    &lookup,
-                    "AUTHENTICATION_SESSIONSIGNINGKEY",
-                    "6819b57a326945c1968f45236589",
-                    |v| hex::decode(v).map(SigningKey).map_err(|_| "must be hex".to_owned()),
-                )?,
+                session_signing_key: secret_var(&lookup, "AUTHENTICATION_SESSIONSIGNINGKEY", "", signing_key)?,
                 oauth: OAuth {
                     callback_url: string(
                         &lookup,
@@ -363,9 +374,11 @@ mod tests {
 
     /// The config from `vars`, on top of the required OAuth credentials.
     fn config(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
+        let key = "01".repeat(MIN_SIGNING_KEY_BYTES);
         let required = [
             ("AUTHENTICATION_OAUTH_CLIENTID", "client"),
             ("AUTHENTICATION_OAUTH_CLIENTSECRET", "secret"),
+            ("AUTHENTICATION_SESSIONSIGNINGKEY", key.as_str()),
         ];
         let vars: HashMap<String, String> = required
             .iter()
@@ -393,7 +406,6 @@ mod tests {
             "no cross-origin browser access unless configured"
         );
         assert_eq!(config.authentication.session_cookie_name, "example-cookie-id");
-        assert_eq!(config.authentication.session_signing_key.expose().len(), 14);
         assert_eq!(config.redis.url(), "redis://:valkey@localhost:6379");
     }
 
@@ -529,6 +541,30 @@ mod tests {
         assert!(
             !error.to_string().contains("\"\""),
             "a secret's value stays out: {error}"
+        );
+    }
+
+    #[test]
+    fn signing_key_is_required_and_at_least_32_bytes() {
+        let short = "6819b57a326945c1968f45236589";
+        for (key, reason) in [
+            ("", "must be set"),
+            (
+                short,
+                "must be at least 32 bytes of hex (64 characters); generate one with openssl rand -hex 32",
+            ),
+        ] {
+            let error = config(&[("AUTHENTICATION_SESSIONSIGNINGKEY", key)]).expect_err(reason);
+            assert_eq!(
+                error.to_string(),
+                format!("invalid AUTHENTICATION_SESSIONSIGNINGKEY: {reason}")
+            );
+        }
+        let key = "ab".repeat(MIN_SIGNING_KEY_BYTES);
+        let config = config(&[("AUTHENTICATION_SESSIONSIGNINGKEY", &key)]).expect("a 32-byte key");
+        assert_eq!(
+            config.authentication.session_signing_key.expose().len(),
+            MIN_SIGNING_KEY_BYTES
         );
     }
 

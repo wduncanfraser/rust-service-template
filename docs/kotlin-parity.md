@@ -74,16 +74,17 @@ Discord is unavailable, `/sessions` without tokens, the Redis key layout, and re
 lists methods as each framework formats them (`GET,HEAD,POST` here, `GET, POST` in Kotlin and Go). So does the request
 body handling: a 415 Problem for a body that isn't JSON, a 413 Problem over `SERVER_MAX_BODY_BYTES` (1 MiB by default),
 with or without a Content-Length; and so do path ids (only the hyphenated form, any case), `name` lengths counted in
-characters, unset optional fields omitted from responses, and the incoming `X-Request-Id` rule (1–128 of `A-Z a-z 0-9 .
-_ + / = -`). `errors` holds the contract's error items with the same codes, pointers and details; the one difference is
-an unparsable query parameter, which Kotlin and Go name (`parameter: pageSize`) and Rust can't, because the generated
-router parses the query string as a whole: its item has the code `INVALID_FORMAT` and no source. The 413's `title` is
-the framework's status text: `Payload Too Large` here and in Kotlin, `Request Entity Too Large` in Go. Lock timeouts are
-500s in all three. CORS allows the `http` and `https` origins of each `CORS_ALLOWEDHOSTS` entry, with credentials,
-refuses a wildcard at startup, and serves any other origin without `Access-Control-Allow-Origin` (tower-http still sends
-`Access-Control-Allow-Credentials: true`, which a browser ignores without an allowed origin). All three refuse to start
-without the OAuth client id and secret, and start while Postgres, Redis or OpenFGA is down, with `/health/ready` unready
-(and `/health/live` up) until all three answer (the OpenFGA store and model are resolved on first use, and kept).
+characters, unset optional fields omitted from responses, and the incoming `X-Request-Id` rule (1–128 of
+`A-Z a-z 0-9 . _ + / = -`). `errors` holds the contract's error items with the same codes, pointers and details; the one
+difference is an unparsable query parameter, which Kotlin and Go name (`parameter: pageSize`) and Rust can't, because
+the generated router parses the query string as a whole: its item has the code `INVALID_FORMAT` and no source. The 413's
+`title` is the framework's status text: `Payload Too Large` here and in Kotlin, `Request Entity Too Large` in Go. Lock
+timeouts are 500s in all three. CORS allows the `http` and `https` origins of each `CORS_ALLOWEDHOSTS` entry, with
+credentials, refuses a wildcard at startup, and serves any other origin without `Access-Control-Allow-Origin`
+(tower-http still sends `Access-Control-Allow-Credentials: true`, which a browser ignores without an allowed origin).
+All three refuse to start without the OAuth client id and secret or a session signing key of at least 32 bytes, and
+start while Postgres, Redis or OpenFGA is down, with `/health/ready` unready (and `/health/live` up) until all three
+answer (the OpenFGA store and model are resolved on first use, and kept).
 
 The signed cookie is `<id>/<hex HMAC-SHA256>` in all three. Rust and Kotlin percent-encode the `/` as `%2F` and accept
 either form; Go sends and accepts only the plain `/`, so a Rust or Kotlin session doesn't work in Go.

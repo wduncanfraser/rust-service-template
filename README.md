@@ -72,7 +72,7 @@ Environment variables; unset ones take the defaults.
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | `localhost` / `6379` / `valkey` | Valkey, for sessions (password never logged) |
 | `CORS_ALLOWEDHOSTS` | unset | Comma-separated hosts whose `http` and `https` origins may call the API, with credentials. A wildcard is refused at startup |
 | `AUTHENTICATION_SESSIONCOOKIENAME` | `example-cookie-id` | The session cookie's name |
-| `AUTHENTICATION_SESSIONSIGNINGKEY` | a development key | Hex key that signs session cookies; set your own anywhere shared (never logged) |
+| `AUTHENTICATION_SESSIONSIGNINGKEY` | required | Hex key that signs session cookies, at least 32 bytes (generate one with `openssl rand -hex 32`; never logged); the service won't start without it |
 | `AUTHENTICATION_OAUTH_CLIENTID` / `_CLIENTSECRET` | required | The Discord application's credentials; the service won't start without them |
 | `AUTHENTICATION_OAUTH_CALLBACKURL` | `http://localhost:8080/callback` | Where Discord sends the browser back; `https` makes cookies `Secure` |
 | `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL` | `http://localhost:5173` | Where the browser goes after signing in |
@@ -104,8 +104,8 @@ The service listens on `http://localhost:8080`; the API is under `/api/v1`, and 
 publishes Postgres on 5432, Valkey on 6379 and OpenFGA's gRPC API on 8081.
 
 Signing in needs a Discord application (Discord Developer Portal → Applications) with
-`http://localhost:8080/callback` as a redirect URL. Copy `.env.example` to `.env` (git-ignored) and fill in the
-credentials. Compose won't start the service without `.env`; a local run doesn't read it, so export it first:
+`http://localhost:8080/callback` as a redirect URL. Copy `.env.example` to `.env` (git-ignored), fill in the
+credentials, and set `AUTHENTICATION_SESSIONSIGNINGKEY` to a new key from `openssl rand -hex 32`. Compose won't start the service without `.env`; a local run doesn't read it, so export it first:
 `set -a; . ./.env; set +a`.
 
 Then open `http://localhost:8080/login`.
