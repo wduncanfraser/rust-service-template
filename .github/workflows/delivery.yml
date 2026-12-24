@@ -59,7 +59,35 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - name: Lint API contracts
-      run: docker run --rm -v "$PWD":/spec redocly/cli lint --format=github-actions
+      run: ./contracts/lint.sh --format=github-actions
+
+  # Fails a PR whose bundled contract breaks the one on main: within a path version, changes must be
+  # backward compatible (see the README's API versioning section).
+  api-breaking-changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Check out the base branch's contract
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.event.pull_request.base.sha }}
+        path: base
+        sparse-checkout: api/openapi/todo.yaml
+        sparse-checkout-cone-mode: false
+    - name: Check the contract for breaking changes
+      uses: oasdiff/oasdiff-action/breaking@3fe3c9d05cf99c7b9e85983096bba7cfada9d1d9 # v0.2.8
+      with:
+        base: base/api/openapi/todo.yaml
+        revision: api/openapi/todo.yaml
+        fail-on: ERR
+        # Keep the specs in CI: don't upload them to oasdiff.com or comment on the PR.
+        review: false
+        github-token: ''
+
 
   lint-rust:
     runs-on: ubuntu-24.04
@@ -301,6 +329,7 @@ jobs:
     - lint-github-actions
     - lint-image-pins
     - lint-api
+    - api-breaking-changes
     - lint-rust
     - deny
     - test

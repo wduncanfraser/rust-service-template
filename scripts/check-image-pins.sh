@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Images to keep in sync.
-IMAGES=(postgres valkey/valkey openfga/openfga openfga/cli ghcr.io/amacneil/dbmate)
+IMAGES=(postgres valkey/valkey openfga/openfga openfga/cli ghcr.io/amacneil/dbmate redocly/cli)
 # Files Dependabot updates: the source of truth for each image's tag.
 TRACKED=(compose.yaml fga/provision/Dockerfile db/Dockerfile)
 # Files and directories holding copies that Dependabot can't see.
