@@ -33,7 +33,7 @@ api/                  todo-api crate: code generated from the spec (never edit a
 src/                  the service
   app.rs              the router, its middleware, and startup wiring
   http/               Problem Details, request ids, access log, rejection rewrite, paging parameters, Swagger UI
-  authn/              sessions, signed cookies, Discord OAuth, /login /callback /logout /sessions
+  authn/              sessions, signed cookies, Discord OAuth, /login /callback /sessions, POST /logout
   telemetry/          logs, traces and metrics setup, the server span and HTTP metrics, /health/* and /metrics
   core/               shared building blocks: connection pool, paging, repository and service errors,
                       validation, authorization
@@ -103,10 +103,10 @@ Or run everything, the service included, with `docker compose up`.
 The service listens on `http://localhost:8080`; the API is under `/api/v1`, and Swagger UI at `/swagger`. Compose
 publishes Postgres on 5432, Valkey on 6379 and OpenFGA's gRPC API on 8081.
 
-Signing in needs a Discord application (Discord Developer Portal → Applications) with
-`http://localhost:8080/callback` as a redirect URL. Copy `.env.example` to `.env` (git-ignored), fill in the
-credentials, and set `AUTHENTICATION_SESSIONSIGNINGKEY` to a new key from `openssl rand -hex 32`. Compose won't start the service without `.env`; a local run doesn't read it, so export it first:
-`set -a; . ./.env; set +a`.
+Signing in needs a Discord application (Discord Developer Portal → Applications) with `http://localhost:8080/callback`
+as a redirect URL. Copy `.env.example` to `.env` (git-ignored), fill in the credentials, and set
+`AUTHENTICATION_SESSIONSIGNINGKEY` to a new key from `openssl rand -hex 32`. Compose won't start the service without
+`.env`; a local run doesn't read it, so export it first: `set -a; . ./.env; set +a`.
 
 Then open `http://localhost:8080/login`.
 
@@ -379,7 +379,9 @@ browser holds only its id, signed.
   login CSRF. It then exchanges the code, looks the user up, stores the session, sets the session cookie and redirects
   to `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL`. A mismatched `state`, denied consent (`error`, no `code`) or a code
   Discord rejects is a 401 Problem Details; a Discord outage or server error is a 502.
-- **`GET /logout`** deletes the session and the cookie, and redirects to `/login`.
+- **`POST /logout`** deletes the session and the cookie, and answers 204, with or without a session. It's a POST so
+  another site can't sign a user out: `SameSite=Lax` sends the cookie on a cross-site GET navigation, not on a POST. A
+  frontend calls it with `fetch` and then routes the user itself.
 - **`GET /sessions`** lists the signed-in user's live sessions as `{userId, expiration}`. Tokens never leave the server.
 
 Sessions expire with the user's token. The cookie holds the session id, signed with `AUTHENTICATION_SESSIONSIGNINGKEY`.

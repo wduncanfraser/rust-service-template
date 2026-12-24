@@ -55,7 +55,7 @@ Cargo workspace:
     `middleware` (request id, access log, panic response), `contract` (rewrites the generated router's
     rejections), `page` (`page_request`, `pagination`), `swagger`.
   - `authn/`: `UserSession`, `Signer` (cookie HMAC), `SessionStore` (Redis), `DiscordProvider`, `Authenticator`
-    (`/login`, `/callback`, `/logout`, `/sessions`) and `require_session`.
+    (`GET /login`, `/callback`, `/sessions`; `POST /logout`) and `require_session`.
   - `telemetry/`: `init` (JSON logs; tracer and meter providers from `OTEL_*`; process and Tokio metrics), `Metrics`
     (the meter and the `/metrics` registry), `http` (`trace`: the server span and `http.server.request.duration`;
     `record_route`), `SpanMetricsLayer` (DB spans → `db.client.operation.duration`), and `routes` (`/health/live`,
