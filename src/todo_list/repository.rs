@@ -35,7 +35,7 @@ pub async fn list_by_ids(
         .await?;
     let data = sqlx::query_as!(
         TodoList,
-        "SELECT id, name, description, created_by_user_id, created_at, updated_at
+        "SELECT id, name, description, created_by_user_id, created_at, updated_at, version
          FROM todo_list
          WHERE id = ANY($1)
          ORDER BY created_at ASC
@@ -66,7 +66,7 @@ pub async fn list_by_ids(
 pub async fn get(conn: &mut PgConnection, id: Uuid) -> RepositoryResult<TodoList> {
     sqlx::query_as!(
         TodoList,
-        "SELECT id, name, description, created_by_user_id, created_at, updated_at FROM todo_list WHERE id = $1",
+        "SELECT id, name, description, created_by_user_id, created_at, updated_at, version FROM todo_list WHERE id = $1",
         id,
     )
     .fetch_optional(conn)
@@ -90,7 +90,7 @@ pub async fn get_for_update(tx: &mut PgTransaction<'_>, id: Uuid) -> RepositoryR
     set_local_lock_timeout(tx, DEFAULT_LOCK_TIMEOUT).await?;
     sqlx::query_as!(
         TodoList,
-        "SELECT id, name, description, created_by_user_id, created_at, updated_at
+        "SELECT id, name, description, created_by_user_id, created_at, updated_at, version
          FROM todo_list WHERE id = $1 FOR UPDATE",
         id,
     )
@@ -99,7 +99,8 @@ pub async fn get_for_update(tx: &mut PgTransaction<'_>, id: Uuid) -> RepositoryR
     .ok_or(RepositoryError::NotFound)
 }
 
-/// Inserts a todo list, or updates its name and description if it exists, and returns the stored row.
+/// Inserts a new todo list at version 1 and returns the stored row. An existing id is a constraint violation, never
+/// an overwrite.
 ///
 /// # Errors
 ///
@@ -109,13 +110,12 @@ pub async fn get_for_update(tx: &mut PgTransaction<'_>, id: Uuid) -> RepositoryR
     skip_all,
     fields(otel.kind = "client", db.system.name = "postgresql", db.operation.name = "INSERT", db.collection.name = "todo_list")
 )]
-pub async fn upsert(conn: &mut PgConnection, list: &TodoListForSave) -> RepositoryResult<TodoList> {
+pub async fn insert(conn: &mut PgConnection, list: &TodoListForSave) -> RepositoryResult<TodoList> {
     Ok(sqlx::query_as!(
         TodoList,
         "INSERT INTO todo_list (id, name, description, created_by_user_id)
          VALUES ($1, $2, $3, $4)
-         ON CONFLICT (id) DO UPDATE SET name = excluded.name, description = excluded.description
-         RETURNING id, name, description, created_by_user_id, created_at, updated_at",
+         RETURNING id, name, description, created_by_user_id, created_at, updated_at, version",
         list.id,
         list.name,
         list.description,
@@ -125,7 +125,38 @@ pub async fn upsert(conn: &mut PgConnection, list: &TodoListForSave) -> Reposito
     .await?)
 }
 
-/// Deletes a todo list. Its todos go with it (`ON DELETE CASCADE`).
+/// Persists what the domain saves (every field of `list`, as [`insert`] does; which may change is the domain's rule)
+/// and increments the version. The write is guarded by `version`, the version the caller read under lock, so it can't
+/// overwrite a change it didn't see.
+///
+/// # Errors
+///
+/// Returns [`RepositoryError::NotFound`] if the list is gone or its version is no longer `version`, or an error if
+/// the query fails.
+#[tracing::instrument(
+    name = "UPDATE todo_list",
+    skip_all,
+    fields(otel.kind = "client", db.system.name = "postgresql", db.operation.name = "UPDATE", db.collection.name = "todo_list")
+)]
+pub async fn update(conn: &mut PgConnection, list: &TodoListForSave, version: i64) -> RepositoryResult<TodoList> {
+    sqlx::query_as!(
+        TodoList,
+        "UPDATE todo_list SET name = $2, description = $3, created_by_user_id = $4, version = version + 1
+         WHERE id = $1 AND version = $5
+         RETURNING id, name, description, created_by_user_id, created_at, updated_at, version",
+        list.id,
+        list.name,
+        list.description,
+        list.created_by_user_id,
+        version,
+    )
+    .fetch_optional(conn)
+    .await?
+    .ok_or(RepositoryError::NotFound)
+}
+
+/// Deletes a todo list. Its todos go with it (`ON DELETE CASCADE`). With a `version`, it deletes only if the list is
+/// still at that version.
 ///
 /// # Errors
 ///
@@ -135,9 +166,18 @@ pub async fn upsert(conn: &mut PgConnection, list: &TodoListForSave) -> Reposito
     skip_all,
     fields(otel.kind = "client", db.system.name = "postgresql", db.operation.name = "DELETE", db.collection.name = "todo_list")
 )]
-pub async fn delete(conn: &mut PgConnection, id: Uuid) -> RepositoryResult<()> {
-    let result = sqlx::query!("DELETE FROM todo_list WHERE id = $1", id)
-        .execute(conn)
-        .await?;
+pub async fn delete(conn: &mut PgConnection, id: Uuid, version: Option<i64>) -> RepositoryResult<()> {
+    let result = match version {
+        None => {
+            sqlx::query!("DELETE FROM todo_list WHERE id = $1", id)
+                .execute(conn)
+                .await?
+        }
+        Some(version) => {
+            sqlx::query!("DELETE FROM todo_list WHERE id = $1 AND version = $2", id, version)
+                .execute(conn)
+                .await?
+        }
+    };
     expect_one(&result)
 }

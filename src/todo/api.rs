@@ -7,12 +7,14 @@
 use async_trait::async_trait;
 use todo_api::types::{CreateTodoRequest, ListTodosInListResponse, ListTodosResponse, TodoResponse, UpdateTodoRequest};
 use todo_api::{
-    CreateTodoInListResponse, DeleteTodoInListResponse, GetTodoInListResponse, ListTodosInListServerResponse,
-    ListTodosServerResponse, TodosApi, UpdateTodoInListResponse,
+    CreateTodoInListResponse, CreateTodoInListResponseCreatedHeaders, DeleteTodoInListResponse, GetTodoInListResponse,
+    GetTodoInListResponseOkHeaders, ListTodosInListServerResponse, ListTodosServerResponse, TodosApi,
+    UpdateTodoInListResponse, UpdateTodoInListResponseOkHeaders,
 };
 use uuid::Uuid;
 
 use crate::core::idempotency::Outcome;
+use crate::http::etag::{etag, parse_if_match};
 use crate::http::handler::{respond, user};
 use crate::http::idempotency;
 use crate::http::page::{page_request, pagination};
@@ -101,7 +103,10 @@ pub async fn create_in_list(
             Outcome::Created(todo) => contract(todo),
             Outcome::Replayed(response) => idempotency::replayed(&response)?,
         };
-        Ok::<_, Problem>(CreateTodoInListResponse::Created(body))
+        let headers = CreateTodoInListResponseCreatedHeaders {
+            e_tag: etag(body.version),
+        };
+        Ok::<_, Problem>(CreateTodoInListResponse::Created(body, headers))
     })
 }
 
@@ -111,7 +116,10 @@ pub async fn get_in_list(todos: &TodoService, list_id: &str, todo_id: &str) -> G
         let user = user()?;
         let (list_id, id) = ids(list_id, todo_id)?;
         let todo = todos.get(&user, list_id, id).await.map_err(problem)?;
-        Ok::<_, Problem>(GetTodoInListResponse::Ok(contract(todo)))
+        let headers = GetTodoInListResponseOkHeaders {
+            e_tag: etag(todo.version),
+        };
+        Ok::<_, Problem>(GetTodoInListResponse::Ok(contract(todo), headers))
     })
 }
 
@@ -120,6 +128,7 @@ pub async fn update_in_list(
     todos: &TodoService,
     list_id: &str,
     todo_id: &str,
+    if_match: Option<&str>,
     body: UpdateTodoRequest,
 ) -> UpdateTodoInListResponse {
     respond!({
@@ -130,17 +139,31 @@ pub async fn update_in_list(
             name: body.name,
             completed: body.completed,
         };
-        let todo = todos.update(&user, list_id, input).await.map_err(problem)?;
-        Ok::<_, Problem>(UpdateTodoInListResponse::Ok(contract(todo)))
+        let todo = todos
+            .update(&user, list_id, input, parse_if_match(if_match).as_ref())
+            .await
+            .map_err(problem)?;
+        let headers = UpdateTodoInListResponseOkHeaders {
+            e_tag: etag(todo.version),
+        };
+        Ok::<_, Problem>(UpdateTodoInListResponse::Ok(contract(todo), headers))
     })
 }
 
 /// `DELETE /todo-lists/{listId}/todos/{todoId}`.
-pub async fn delete_in_list(todos: &TodoService, list_id: &str, todo_id: &str) -> DeleteTodoInListResponse {
+pub async fn delete_in_list(
+    todos: &TodoService,
+    list_id: &str,
+    todo_id: &str,
+    if_match: Option<&str>,
+) -> DeleteTodoInListResponse {
     respond!({
         let user = user()?;
         let (list_id, id) = ids(list_id, todo_id)?;
-        todos.delete(&user, list_id, id).await.map_err(problem)?;
+        todos
+            .delete(&user, list_id, id, parse_if_match(if_match).as_ref())
+            .await
+            .map_err(problem)?;
         Ok::<_, Problem>(DeleteTodoInListResponse::NoContent)
     })
 }
@@ -159,6 +182,7 @@ fn problem(error: TodoError) -> Problem {
         TodoError::Forbidden(forbidden) => Problem::forbidden(&forbidden),
         TodoError::Invalid(errors) => Problem::validation_failed(&errors),
         TodoError::IdempotencyKeyReused => Problem::idempotency_key_reused(),
+        TodoError::PreconditionFailed(_) => Problem::precondition_failed(),
         TodoError::Unexpected(error) => Problem::unexpected(&error),
     }
 }
@@ -178,5 +202,6 @@ fn contract(todo: Todo) -> TodoResponse {
         created_by: todo.created_by_user_id,
         created_at: todo.created_at,
         updated_at: todo.updated_at,
+        version: todo.version,
     }
 }

@@ -31,11 +31,20 @@ pub trait TodoListsApi: Send + Sync + 'static {
     /// Update a todo list
     ///
     /// `PUT /todo-lists/{list-id}`
-    async fn update_todo_list(&self, list_id: String, body: UpdateTodoListRequest) -> UpdateTodoListResponse;
+    async fn update_todo_list(
+        &self,
+        list_id: String,
+        if_match: ::std::option::Option<String>,
+        body: UpdateTodoListRequest,
+    ) -> UpdateTodoListResponse;
     /// Delete a todo list
     ///
     /// `DELETE /todo-lists/{list-id}`
-    async fn delete_todo_list(&self, list_id: String) -> DeleteTodoListResponse;
+    async fn delete_todo_list(
+        &self,
+        list_id: String,
+        if_match: ::std::option::Option<String>,
+    ) -> DeleteTodoListResponse;
     /// List all todos in a todo list
     ///
     /// `GET /todo-lists/{list-id}/todos`
@@ -66,12 +75,18 @@ pub trait TodoListsApi: Send + Sync + 'static {
         &self,
         list_id: String,
         todo_id: String,
+        if_match: ::std::option::Option<String>,
         body: UpdateTodoRequest,
     ) -> UpdateTodoInListResponse;
     /// Delete a todo in a todo list
     ///
     /// `DELETE /todo-lists/{list-id}/todos/{todo-id}`
-    async fn delete_todo_in_list(&self, list_id: String, todo_id: String) -> DeleteTodoInListResponse;
+    async fn delete_todo_in_list(
+        &self,
+        list_id: String,
+        todo_id: String,
+        if_match: ::std::option::Option<String>,
+    ) -> DeleteTodoInListResponse;
 }
 /// Operations under the `Todos` tag.
 #[async_trait::async_trait]

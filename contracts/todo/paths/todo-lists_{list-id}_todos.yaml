@@ -38,6 +38,9 @@ post:
   responses:
     '201':
       description: Todo was created successfully.
+      headers:
+        ETag:
+          $ref: ../components/headers/ETag.yaml
       content:
         application/json:
           schema:

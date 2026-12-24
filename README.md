@@ -183,6 +183,11 @@ service decides the transaction boundary.
 
 - **Locking.** `get_for_update` reads a row `FOR UPDATE` under a 5-second `lock_timeout`, so a contended lock becomes
   `RepositoryError::LockTimeout` instead of holding a pooled connection.
+- **Writes are explicit.** A create is a plain `insert`, so an existing id is a constraint violation rather than an
+  overwrite, and an update is an `update` guarded by the version read (see [Concurrent updates](#concurrent-updates)).
+  There's no upsert. Both write every field of the `...ForSave` model. Business rules stay in the domain, not in SQL:
+  the service applies the change to the row it read (`TodoForSave::apply` keeps an existing completion time), and which
+  fields may change is the domain's rule, so the repository adds only the version increment and its guard.
 - **Paged listings** run their count and page queries in `core::database::begin_read_snapshot`, a `REPEATABLE READ
   READ ONLY` transaction, so the total always agrees with the rows.
 - **Queries** are `query!`/`query_as!` macros, checked at compile time. Optional filters are nullable parameters
@@ -340,6 +345,28 @@ A service makes a create idempotent by running it through `Idempotency::run` ins
 stored response or runs the create and stores its response. Its handler builds the
 `idempotency::Request` from the header (`http::idempotency::request`) and turns a replay back into its response
 (`http::idempotency::replayed`).
+
+## Concurrent updates
+
+Todo lists and todos carry a `version`: 1 when created, and one higher after each update. Reads, updates and creates
+return it in the body and as a strong `ETag` (`"3"`). The updates and deletes (`PUT` and `DELETE` on
+`/api/v1/todo-lists/{list-id}` and `/api/v1/todo-lists/{list-id}/todos/{todo-id}`) take an optional `If-Match` header,
+so two clients editing the same resource can't silently overwrite each other.
+
+- **Use.** Send the `ETag` of the version the client last read (or `"<version>"` from a listing). If the resource has
+  changed since, nothing is written and the response is a 412 (`precondition-failed`): read it again, reapply the
+  change, and retry. `*` requires only that the resource exists. Without `If-Match` the change applies whatever the
+  version, so the last write wins.
+- **Comparison.** Strong (RFC 9110): a weak tag (`W/"3"`) never matches. A list of tags matches if any one does. A
+  malformed header is a 400.
+- **Order.** The authorization check comes first, then existence, then the version: a caller without access gets the 404
+  or 403 they'd get anyway, never a 412.
+- **How.** The service reads the row `FOR UPDATE`, compares its version with `If-Match`, applies the change in the
+  domain, and writes it with `UPDATE ... SET version = version + 1 WHERE id = $1 AND version = $2`. The lock makes the
+  comparison hold until the write; the version in the `WHERE` is a guard, so a write path that skips the lock fails (a
+  500) instead of losing an update. A delete with `If-Match` reads under lock and compares the same way.
+- **Creates.** A 201 carries the new resource's `ETag`. An idempotent replay carries the `ETag` of the stored body,
+  which may be stale by then; using it gets a 412.
 
 ## Authentication
 
@@ -503,12 +530,13 @@ Every error is RFC 9457 Problem Details (`application/problem+json`): `type`, `t
 
 | Status | `type` (under `https://example.com/errors/`) | When |
 |---|---|---|
-| 400 | `bad-request` | The request breaks the spec: malformed JSON, an unparsable parameter, a missing field, a wrong type, a name that's empty or over 255 characters, an empty description, a `pageSize` outside 1–100, an `Idempotency-Key` that's empty or over 255 characters |
+| 400 | `bad-request` | The request breaks the spec: malformed JSON, an unparsable parameter, a missing field, a wrong type, a name that's empty or over 255 characters, an empty description, a `pageSize` outside 1–100, an `Idempotency-Key` that's empty or over 255 characters, or an `If-Match` that isn't `*` or a list of entity tags |
 | 401 | `unauthorized` | No valid session (`Authentication required`), or sign-in failed (`/callback`) |
 | 403 | `forbidden` | The user can read the resource but lacks the permission: `Forbidden: missing 'can_write' on listId=<id>` |
 | 404 | `not-found` | The resource doesn't exist, the user can't read it, or the id isn't a hyphenated UUID (any case): `Todo list not found: listId=<id>` |
 | 405 | `bad-request` | The path doesn't define the method; the `Allow` header lists the ones it does |
 | 413 | `bad-request` | The body is over `SERVER_MAX_BODY_BYTES`, whether or not it declares its length |
+| 412 | `precondition-failed` | The `If-Match` doesn't match the resource's current version (see [Concurrent updates](#concurrent-updates)) |
 | 415 | `bad-request` | The body isn't `application/json` |
 | 422 | `unprocessable-entity` | A rule the spec can't express, such as uniqueness or a date relative to now. The template has none yet: its field rules are in the spec, and the services check them again for callers that bypass HTTP |
 | 422 | `idempotency-key-reused` | The `Idempotency-Key` was already used for a different request (see [Idempotency keys](#idempotency-keys)) |

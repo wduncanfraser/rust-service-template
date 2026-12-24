@@ -12,8 +12,8 @@ use crate::todo_list_repository::{insert_list, page};
 
 pub fn tests() -> Vec<Test> {
     tests![
-        upsert_inserts_then_updates_completion,
-        upsert_into_unknown_list_violates_a_constraint,
+        insert_then_update_sets_completion,
+        insert_into_unknown_list_violates_a_constraint,
         get_through_another_list_is_not_found,
         delete_through_another_list_is_not_found,
         list_in_lists_filters_and_pages,
@@ -32,10 +32,10 @@ fn new_todo(list_id: Uuid, name: &str, completed: bool) -> TodoForSave {
 
 async fn insert(pool: &PgPool, todo: &TodoForSave) -> Todo {
     let mut conn = pool.acquire().await.expect("connection");
-    repository::upsert(&mut conn, todo).await.expect("insert todo")
+    repository::insert(&mut conn, todo).await.expect("insert todo")
 }
 
-async fn upsert_inserts_then_updates_completion(cx: TestContext) {
+async fn insert_then_update_sets_completion(cx: TestContext) {
     let list = insert_list(&cx.pool, "Chores").await;
     let new = new_todo(list.id, "Sweep", false);
     let inserted = insert(&cx.pool, &new).await;
@@ -50,8 +50,11 @@ async fn upsert_inserts_then_updates_completion(cx: TestContext) {
         completed_at: Some(completed_at),
         ..new
     };
-    let updated = insert(&cx.pool, &change).await;
-    assert_eq!(updated.name, "Sweep the porch");
+    let mut conn = cx.pool.acquire().await.expect("connection");
+    let updated = repository::update(&mut conn, &change, inserted.version)
+        .await
+        .expect("update");
+    assert_eq!((updated.name.as_str(), updated.version), ("Sweep the porch", 2));
     // Postgres stores microseconds.
     let stored = updated.completed_at.expect("completed");
     assert!(
@@ -63,9 +66,9 @@ async fn upsert_inserts_then_updates_completion(cx: TestContext) {
     assert_eq!(updated.created_at, inserted.created_at);
 }
 
-async fn upsert_into_unknown_list_violates_a_constraint(cx: TestContext) {
+async fn insert_into_unknown_list_violates_a_constraint(cx: TestContext) {
     let mut conn = cx.pool.acquire().await.expect("connection");
-    let error = repository::upsert(&mut conn, &new_todo(Uuid::new_v4(), "Orphan", false))
+    let error = repository::insert(&mut conn, &new_todo(Uuid::new_v4(), "Orphan", false))
         .await
         .expect_err("no such list");
     assert!(matches!(error, RepositoryError::ConstraintViolation(_)), "{error:?}");
@@ -94,14 +97,16 @@ async fn delete_through_another_list_is_not_found(cx: TestContext) {
     let mut conn = cx.pool.acquire().await.expect("connection");
 
     assert!(matches!(
-        repository::delete(&mut conn, work.id, todo.id).await,
+        repository::delete(&mut conn, work.id, todo.id, None).await,
         Err(RepositoryError::NotFound)
     ));
     assert_eq!(
         repository::get(&mut conn, home.id, todo.id).await.expect("still there"),
         todo
     );
-    repository::delete(&mut conn, home.id, todo.id).await.expect("delete");
+    repository::delete(&mut conn, home.id, todo.id, None)
+        .await
+        .expect("delete");
     assert!(matches!(
         repository::get(&mut conn, home.id, todo.id).await,
         Err(RepositoryError::NotFound)

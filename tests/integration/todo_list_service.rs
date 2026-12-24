@@ -180,7 +180,7 @@ async fn viewer_can_read_but_not_update(cx: TestContext) {
     };
     let error = cx
         .todo_lists()
-        .update(&viewer, update)
+        .update(&viewer, update, None)
         .await
         .expect_err("viewer can't write");
     assert!(
@@ -201,7 +201,7 @@ async fn editor_can_update_but_not_delete(cx: TestContext) {
     };
     assert_eq!(
         cx.todo_lists()
-            .update(&editor, update)
+            .update(&editor, update, None)
             .await
             .expect("editor writes")
             .name,
@@ -209,7 +209,7 @@ async fn editor_can_update_but_not_delete(cx: TestContext) {
     );
     let error = cx
         .todo_lists()
-        .delete(&editor, list.id)
+        .delete(&editor, list.id, None)
         .await
         .expect_err("editor can't delete");
     assert!(
@@ -231,7 +231,7 @@ async fn update_renames_and_clears_the_description(cx: TestContext) {
         name: "New".to_owned(),
         description: None,
     };
-    let updated = cx.todo_lists().update(&owner, update).await.expect("update");
+    let updated = cx.todo_lists().update(&owner, update, None).await.expect("update");
     assert_eq!((updated.name.as_str(), updated.description), ("New", None));
     assert_eq!(
         (updated.created_at, updated.created_by_user_id),
@@ -258,7 +258,7 @@ async fn delete_removes_the_list_and_its_tuples(cx: TestContext) {
         .created()
         .expect("created");
 
-    cx.todo_lists().delete(&owner, list.id).await.expect("delete");
+    cx.todo_lists().delete(&owner, list.id, None).await.expect("delete");
 
     let mut conn = cx.pool.acquire().await.expect("connection");
     assert!(repository::get(&mut conn, list.id).await.is_err(), "row deleted");
@@ -302,7 +302,7 @@ async fn delete_cleans_up_more_todos_than_one_write_allows(cx: TestContext) {
         };
         cx.todos().create(&owner, list.id, input, None).await.expect("todo");
     }
-    cx.todo_lists().delete(&owner, list.id).await.expect("delete");
+    cx.todo_lists().delete(&owner, list.id, None).await.expect("delete");
     let result = cx.todo_lists().get(&owner, list.id).await;
     assert!(matches!(result, Err(TodoListError::NotFound(_))), "{result:?}");
     cx.run_due_jobs().await;

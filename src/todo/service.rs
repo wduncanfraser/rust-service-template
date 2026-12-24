@@ -16,6 +16,7 @@ use crate::core::database::begin_read_snapshot;
 use crate::core::idempotency::{self, Idempotency, IdempotencyError, Outcome};
 use crate::core::jobs;
 use crate::core::page::{Page, PageRequest};
+use crate::core::precondition::{self, PreconditionFailed, VersionPrecondition};
 use crate::core::repository::RepositoryError;
 use crate::core::service::Unexpected;
 use crate::core::validation::ValidationErrors;
@@ -36,6 +37,9 @@ pub enum TodoError {
     /// The request's idempotency key was used before with a different request.
     #[error("idempotency key already used for a different request")]
     IdempotencyKeyReused,
+    /// The todo's version doesn't meet the request's precondition, so nothing changed.
+    #[error(transparent)]
+    PreconditionFailed(#[from] PreconditionFailed),
     #[error(transparent)]
     Unexpected(#[from] Unexpected),
 }
@@ -189,7 +193,7 @@ impl TodoService {
         let outcome = self
             .idempotency
             .run(&mut tx, idempotent, async |tx| -> Result<Todo, TodoError> {
-                let todo = repository::upsert(tx, &input.into_save(list_id, user_id))
+                let todo = repository::insert(tx, &input.into_save(list_id, user_id))
                     .await
                     .map_err(Unexpected::from)?;
                 self.authorization
@@ -204,10 +208,20 @@ impl TodoService {
 
     /// Renames a todo and sets its completion. Requires `can_write`.
     ///
+    /// It reads the todo under lock, applies the update in the domain (which keeps an existing completion time), and
+    /// writes it guarded by the version read. With a `precondition` (the request's `If-Match`), the version read must
+    /// meet it, or nothing is written.
+    ///
     /// # Errors
     ///
-    /// `Invalid`, `NotFound`, `Forbidden` or `Unexpected`.
-    pub async fn update(&self, user_id: &str, list_id: Uuid, input: TodoForUpdate) -> Result<Todo, TodoError> {
+    /// `Invalid`, `NotFound`, `Forbidden`, `PreconditionFailed` or `Unexpected`.
+    pub async fn update(
+        &self,
+        user_id: &str,
+        list_id: Uuid,
+        input: TodoForUpdate,
+        precondition: Option<&VersionPrecondition>,
+    ) -> Result<Todo, TodoError> {
         input.validate()?;
         let id = input.id;
         self.check(
@@ -221,7 +235,9 @@ impl TodoService {
         let current = repository::get_for_update(&mut tx, list_id, id)
             .await
             .map_err(|e| TodoError::from_repository(e, id))?;
-        let todo = repository::upsert(&mut tx, &current.into_save().apply(input, Utc::now()))
+        precondition::check(precondition, current.version)?;
+        let version = current.version;
+        let todo = repository::update(&mut tx, &current.into_save().apply(input, Utc::now()), version)
             .await
             .map_err(Unexpected::from)?;
         tx.commit().await?;
@@ -231,10 +247,19 @@ impl TodoService {
     /// Deletes a todo, and enqueues a [`DeleteTuplesJobHandler`] in the same transaction that deletes its tuples after
     /// commit. Requires `can_delete`.
     ///
+    /// With a `precondition` (the request's `If-Match`), the todo is read under lock first and its version must meet
+    /// it, or nothing is deleted.
+    ///
     /// # Errors
     ///
-    /// `NotFound`, `Forbidden` or `Unexpected`.
-    pub async fn delete(&self, user_id: &str, list_id: Uuid, id: Uuid) -> Result<(), TodoError> {
+    /// `NotFound`, `Forbidden`, `PreconditionFailed` or `Unexpected`.
+    pub async fn delete(
+        &self,
+        user_id: &str,
+        list_id: Uuid,
+        id: Uuid,
+        precondition: Option<&VersionPrecondition>,
+    ) -> Result<(), TodoError> {
         self.check(
             user_id,
             Permission::CanDelete,
@@ -243,7 +268,17 @@ impl TodoService {
         )
         .await?;
         let mut tx = self.pool.begin().await?;
-        repository::delete(&mut tx, list_id, id)
+        let version = match precondition {
+            None => None,
+            Some(precondition) => {
+                let current = repository::get_for_update(&mut tx, list_id, id)
+                    .await
+                    .map_err(|e| TodoError::from_repository(e, id))?;
+                precondition::check(Some(precondition), current.version)?;
+                Some(current.version)
+            }
+        };
+        repository::delete(&mut tx, list_id, id, version)
             .await
             .map_err(|e| TodoError::from_repository(e, id))?;
         let resource = Resource::Todo { id, list_id };

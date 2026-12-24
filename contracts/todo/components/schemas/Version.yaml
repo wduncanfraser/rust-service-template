@@ -1,0 +1,8 @@
+---
+type: integer
+format: int64
+minimum: 1
+description: >-
+  The resource's version: 1 when created, and one higher after each update. Its `ETag` is this number in double
+  quotes, so a client can send `If-Match` for an item from a listing without reading it first.
+example: 3

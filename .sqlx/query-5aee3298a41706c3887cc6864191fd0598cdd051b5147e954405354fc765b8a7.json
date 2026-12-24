@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO todo (id, name, completed_at, todo_list_id, created_by_user_id)\n         VALUES ($1, $2, $3, $4, $5)\n         ON CONFLICT (id) DO UPDATE SET name = excluded.name, completed_at = excluded.completed_at\n         RETURNING id, name, completed_at, todo_list_id, created_by_user_id, created_at, updated_at",
+  "query": "UPDATE todo SET name = $3, completed_at = $4, todo_list_id = $2, created_by_user_id = $5, version = version + 1\n         WHERE id = $1 AND todo_list_id = $2 AND version = $6\n         RETURNING id, name, completed_at, todo_list_id, created_by_user_id, created_at, updated_at, version",
   "describe": {
     "columns": [
       {
@@ -79,15 +79,27 @@
             "name": "updated_at"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "version",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "todo",
+            "name": "version"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
+        "Uuid",
         "Text",
         "Timestamptz",
-        "Uuid",
-        "Text"
+        "Text",
+        "Int8"
       ]
     },
     "nullable": [
@@ -97,8 +109,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "616857bb58264b4dac2acab3bfe5a071f3d99d84c5889d3b5ddbe90de573073f"
+  "hash": "5aee3298a41706c3887cc6864191fd0598cdd051b5147e954405354fc765b8a7"
 }

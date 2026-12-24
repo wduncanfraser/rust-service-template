@@ -80,7 +80,22 @@ pub struct Client {
 
 impl Client {
     pub async fn send(&self, method: Method, path: &str, body: Option<Value>) -> TestResponse {
-        let request = Request::builder().method(method).uri(path);
+        self.send_with(method, path, &[], body).await
+    }
+
+    /// [`Self::send`] with extra request headers.
+    pub async fn send_with(
+        &self,
+        method: Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> TestResponse {
+        let request = headers
+            .iter()
+            .fold(Request::builder().method(method).uri(path), |request, (name, value)| {
+                request.header(*name, *value)
+            });
         let request = match body {
             Some(body) => request
                 .header(header::CONTENT_TYPE, "application/json")

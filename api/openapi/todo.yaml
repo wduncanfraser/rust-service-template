@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  version: 0.1.0
+  version: 0.2.0
   title: Todo
   description: Todo API for the service templates
 servers:
@@ -63,6 +63,9 @@ paths:
       responses:
         '201':
           description: Todo list was created successfully.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
@@ -86,6 +89,9 @@ paths:
       responses:
         '200':
           description: Todo list was retrieved successfully.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
@@ -105,6 +111,7 @@ paths:
         - TodoLists
       parameters:
         - $ref: '#/components/parameters/TodoListId'
+        - $ref: '#/components/parameters/IfMatch'
       requestBody:
         required: true
         description: The request body for updating a Todo list.
@@ -115,6 +122,9 @@ paths:
       responses:
         '200':
           description: Todo list was updated successfully.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
@@ -125,6 +135,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         default:
@@ -136,6 +148,7 @@ paths:
         - TodoLists
       parameters:
         - $ref: '#/components/parameters/TodoListId'
+        - $ref: '#/components/parameters/IfMatch'
       responses:
         '204':
           description: Todo list was deleted successfully.
@@ -145,6 +158,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
         default:
           $ref: '#/components/responses/UnexpectedError'
   /todo-lists/{list-id}/todos:
@@ -187,6 +202,9 @@ paths:
       responses:
         '201':
           description: Todo was created successfully.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
@@ -213,6 +231,9 @@ paths:
       responses:
         '200':
           description: Todo was retrieved successfully.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
@@ -233,6 +254,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/TodoListId'
         - $ref: '#/components/parameters/TodoId'
+        - $ref: '#/components/parameters/IfMatch'
       requestBody:
         required: true
         description: The request body for updating a Todo.
@@ -243,6 +265,9 @@ paths:
       responses:
         '200':
           description: Todo was updated successfully.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
@@ -253,6 +278,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         default:
@@ -265,6 +292,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/TodoListId'
         - $ref: '#/components/parameters/TodoId'
+        - $ref: '#/components/parameters/IfMatch'
       responses:
         '204':
           description: Todo was deleted successfully.
@@ -274,6 +302,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
         default:
           $ref: '#/components/responses/UnexpectedError'
 components:
@@ -328,6 +358,16 @@ components:
       required: true
       schema:
         $ref: '#/components/schemas/TodoListId'
+    IfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: Makes the change conditional on the resource's version (RFC 9110). Send the `ETag` from the response the client last read, or `*` to require only that the resource exists. Comparison is strong, so a weak tag (`W/"3"`) never matches. If no listed tag matches the current version, nothing changes and the response is a 412. Without the header, the change applies whatever the version.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 1024
+        pattern: ^(\*|(W/)?"[^"\s]*"( *, *(W/)?"[^"\s]*")*)$
     TodoId:
       name: todo-id
       in: path
@@ -432,6 +472,12 @@ components:
       description: Date and time which updates automatically when the resource is updated.
       format: date-time
       example: '2020-01-13T09:25:56Z'
+    Version:
+      type: integer
+      format: int64
+      minimum: 1
+      description: 'The resource''s version: 1 when created, and one higher after each update. Its `ETag` is this number in double quotes, so a client can send `If-Match` for an item from a listing without reading it first.'
+      example: 3
     TodoResponse:
       type: object
       description: A todo item.
@@ -443,6 +489,7 @@ components:
         - createdBy
         - createdAt
         - updatedAt
+        - version
       properties:
         id:
           $ref: '#/components/schemas/TodoId'
@@ -464,6 +511,8 @@ components:
           $ref: '#/components/schemas/CreatedAt'
         updatedAt:
           $ref: '#/components/schemas/UpdatedAt'
+        version:
+          $ref: '#/components/schemas/Version'
       example:
         id: e3c205bd-7293-4fe0-9da9-8279a0e54ab1
         todoListId: a1b2c3d4-e5f6-7890-abcd-ef1234567890
@@ -473,6 +522,7 @@ components:
         createdBy: '123456789012345678'
         createdAt: '2019-08-24T14:15:22Z'
         updatedAt: '2020-01-13T09:25:56Z'
+        version: 3
     PaginationMetadata:
       type: object
       required:
@@ -514,6 +564,7 @@ components:
         - createdBy
         - createdAt
         - updatedAt
+        - version
       properties:
         id:
           $ref: '#/components/schemas/TodoListId'
@@ -528,6 +579,8 @@ components:
           $ref: '#/components/schemas/CreatedAt'
         updatedAt:
           $ref: '#/components/schemas/UpdatedAt'
+        version:
+          $ref: '#/components/schemas/Version'
       example:
         id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
         name: Shopping
@@ -535,6 +588,7 @@ components:
         createdBy: '123456789012345678'
         createdAt: '2019-08-24T14:15:22Z'
         updatedAt: '2020-01-13T09:25:56Z'
+        version: 3
     NullableTodoListDescription:
       type: string
       description: An optional description of the Todo list. `null` is the same as leaving it out.
@@ -638,3 +692,15 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
+    PreconditionFailed:
+      description: The resource has changed since the `If-Match` tag was read. Read it again and retry.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+  headers:
+    ETag:
+      description: 'The resource''s current version as a strong entity tag: its `version`, in double quotes. Send it back in `If-Match` to update or delete the resource only if nothing has changed it since.'
+      schema:
+        type: string
+        example: '"3"'

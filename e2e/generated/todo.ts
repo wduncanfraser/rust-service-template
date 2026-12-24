@@ -3,7 +3,7 @@
  * Do not edit manually.
  * Todo
  * Todo API for the service templates
- * Service version: 0.1.0
+ * Service version: 0.2.0
  */
 import { URL, URLSearchParams } from "https://jslib.k6.io/url/1.0.0/index.js";
 
@@ -85,6 +85,12 @@ export type CreatedAt = string;
 export type UpdatedAt = string;
 
 /**
+ * The resource's version: 1 when created, and one higher after each update. Its `ETag` is this number in double quotes, so a client can send `If-Match` for an item from a listing without reading it first.
+ * @minimum 1
+ */
+export type Version = number;
+
+/**
  * A todo item.
  */
 export interface TodoResponse {
@@ -99,6 +105,7 @@ export interface TodoResponse {
   createdBy: string;
   createdAt: CreatedAt;
   updatedAt: UpdatedAt;
+  version: Version;
 }
 
 /**
@@ -135,6 +142,7 @@ export interface TodoListResponse {
   createdBy: string;
   createdAt: CreatedAt;
   updatedAt: UpdatedAt;
+  version: Version;
 }
 
 /**
@@ -200,6 +208,11 @@ export type UnprocessableEntityResponse = ProblemDetails;
 export type NotFoundResponse = ProblemDetails;
 
 /**
+ * The resource has changed since the `If-Match` tag was read. Read it again and retry.
+ */
+export type PreconditionFailedResponse = ProblemDetails;
+
+/**
  * The number of items to return in a single request.
  */
 export type PageSizeParameter = number;
@@ -218,6 +231,11 @@ export type TodoCompletedParameter = boolean;
  * Makes the create safe to retry. The first request with a key creates the resource; a retry with the same key and the same body (byte for byte) gets the first response again and creates nothing. Reusing a key with a different body, or on another endpoint, is a 422 with the `IDEMPOTENCY_KEY_REUSED` code. Keys are scoped to the user and remembered for 24 hours by default. A request that fails isn't remembered, so it can be retried with the same key.
  */
 export type IdempotencyKeyParameter = string;
+
+/**
+ * Makes the change conditional on the resource's version (RFC 9110). Send the `ETag` from the response the client last read, or `*` to require only that the resource exists. Comparison is strong, so a weak tag (`W/"3"`) never matches. If no listed tag matches the current version, nothing changes and the response is a 412. Without the header, the change applies whatever the version.
+ */
+export type IfMatchParameter = string;
 
 export type ListTodosParams = {
   /**
@@ -260,6 +278,26 @@ export type CreateTodoListHeaders = {
   "Idempotency-Key"?: IdempotencyKeyParameter;
 };
 
+export type UpdateTodoListHeaders = {
+  /**
+   * Makes the change conditional on the resource's version (RFC 9110). Send the `ETag` from the response the client last read, or `*` to require only that the resource exists. Comparison is strong, so a weak tag (`W/"3"`) never matches. If no listed tag matches the current version, nothing changes and the response is a 412. Without the header, the change applies whatever the version.
+   * @minLength 1
+   * @maxLength 1024
+   * @pattern ^(\*|(W/)?"[^"\s]*"( *, *(W/)?"[^"\s]*")*)$
+   */
+  "If-Match"?: IfMatchParameter;
+};
+
+export type DeleteTodoListHeaders = {
+  /**
+   * Makes the change conditional on the resource's version (RFC 9110). Send the `ETag` from the response the client last read, or `*` to require only that the resource exists. Comparison is strong, so a weak tag (`W/"3"`) never matches. If no listed tag matches the current version, nothing changes and the response is a 412. Without the header, the change applies whatever the version.
+   * @minLength 1
+   * @maxLength 1024
+   * @pattern ^(\*|(W/)?"[^"\s]*"( *, *(W/)?"[^"\s]*")*)$
+   */
+  "If-Match"?: IfMatchParameter;
+};
+
 export type ListTodosInListParams = {
   /**
    * The number of items to return in a single request.
@@ -285,6 +323,26 @@ export type CreateTodoInListHeaders = {
    * @maxLength 255
    */
   "Idempotency-Key"?: IdempotencyKeyParameter;
+};
+
+export type UpdateTodoInListHeaders = {
+  /**
+   * Makes the change conditional on the resource's version (RFC 9110). Send the `ETag` from the response the client last read, or `*` to require only that the resource exists. Comparison is strong, so a weak tag (`W/"3"`) never matches. If no listed tag matches the current version, nothing changes and the response is a 412. Without the header, the change applies whatever the version.
+   * @minLength 1
+   * @maxLength 1024
+   * @pattern ^(\*|(W/)?"[^"\s]*"( *, *(W/)?"[^"\s]*")*)$
+   */
+  "If-Match"?: IfMatchParameter;
+};
+
+export type DeleteTodoInListHeaders = {
+  /**
+   * Makes the change conditional on the resource's version (RFC 9110). Send the `ETag` from the response the client last read, or `*` to require only that the resource exists. Comparison is strong, so a weak tag (`W/"3"`) never matches. If no listed tag matches the current version, nothing changes and the response is a 412. Without the header, the change applies whatever the version.
+   * @minLength 1
+   * @maxLength 1024
+   * @pattern ^(\*|(W/)?"[^"\s]*"( *, *(W/)?"[^"\s]*")*)$
+   */
+  "If-Match"?: IfMatchParameter;
 };
 
 /**
@@ -461,6 +519,7 @@ export class TodoClient {
   updateTodoList(
     listId: string,
     updateTodoListRequest: UpdateTodoListRequest,
+    headers?: UpdateTodoListHeaders,
     requestParameters?: Params,
   ): {
     response: Response;
@@ -480,6 +539,13 @@ export class TodoClient {
         headers: {
           ...mergedRequestParameters?.headers,
           "Content-Type": "application/json",
+          // In the schema, headers can be of any type like number but k6 accepts only strings as headers, hence converting all headers to string
+          ...Object.fromEntries(
+            Object.entries(headers || {}).map(([key, value]) => [
+              key,
+              String(value),
+            ]),
+          ),
         },
       },
     );
@@ -501,6 +567,7 @@ export class TodoClient {
    */
   deleteTodoList(
     listId: string,
+    headers?: DeleteTodoListHeaders,
     requestParameters?: Params,
   ): {
     response: Response;
@@ -511,12 +578,19 @@ export class TodoClient {
       requestParameters || {},
       this.commonRequestParameters,
     );
-    const response = http.request(
-      "DELETE",
-      url.toString(),
-      undefined,
-      mergedRequestParameters,
-    );
+    const response = http.request("DELETE", url.toString(), undefined, {
+      ...mergedRequestParameters,
+      headers: {
+        ...mergedRequestParameters?.headers,
+        // In the schema, headers can be of any type like number but k6 accepts only strings as headers, hence converting all headers to string
+        ...Object.fromEntries(
+          Object.entries(headers || {}).map(([key, value]) => [
+            key,
+            String(value),
+          ]),
+        ),
+      },
+    });
     let data;
 
     try {
@@ -659,6 +733,7 @@ export class TodoClient {
     listId: string,
     todoId: string,
     updateTodoRequest: UpdateTodoRequest,
+    headers?: UpdateTodoInListHeaders,
     requestParameters?: Params,
   ): {
     response: Response;
@@ -680,6 +755,13 @@ export class TodoClient {
         headers: {
           ...mergedRequestParameters?.headers,
           "Content-Type": "application/json",
+          // In the schema, headers can be of any type like number but k6 accepts only strings as headers, hence converting all headers to string
+          ...Object.fromEntries(
+            Object.entries(headers || {}).map(([key, value]) => [
+              key,
+              String(value),
+            ]),
+          ),
         },
       },
     );
@@ -702,6 +784,7 @@ export class TodoClient {
   deleteTodoInList(
     listId: string,
     todoId: string,
+    headers?: DeleteTodoInListHeaders,
     requestParameters?: Params,
   ): {
     response: Response;
@@ -714,12 +797,19 @@ export class TodoClient {
       requestParameters || {},
       this.commonRequestParameters,
     );
-    const response = http.request(
-      "DELETE",
-      url.toString(),
-      undefined,
-      mergedRequestParameters,
-    );
+    const response = http.request("DELETE", url.toString(), undefined, {
+      ...mergedRequestParameters,
+      headers: {
+        ...mergedRequestParameters?.headers,
+        // In the schema, headers can be of any type like number but k6 accepts only strings as headers, hence converting all headers to string
+        ...Object.fromEntries(
+          Object.entries(headers || {}).map(([key, value]) => [
+            key,
+            String(value),
+          ]),
+        ),
+      },
+    });
     let data;
 
     try {

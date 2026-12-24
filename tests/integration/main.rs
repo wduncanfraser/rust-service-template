@@ -9,6 +9,7 @@
 //! OpenFGA store and one Valkey, so they use fresh ids and users.
 
 mod authn_api;
+mod conditional;
 mod database;
 mod http_support;
 mod idempotency;
@@ -31,6 +32,7 @@ use support::{Test, TestEnv};
 fn all_tests() -> Vec<Test> {
     [
         authn_api::tests(),
+        conditional::tests(),
         database::tests(),
         idempotency::tests(),
         jobs::tests(),
