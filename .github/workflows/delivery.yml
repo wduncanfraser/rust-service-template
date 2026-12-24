@@ -62,7 +62,7 @@ jobs:
       run: ./contracts/lint.sh --format=github-actions
 
   # Fails a PR whose bundled contract breaks the one on main: within a path version, changes must be
-  # backward compatible (see the README's API versioning section).
+  # backward compatible (see docs/api.md, Versioning).
   api-breaking-changes:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
