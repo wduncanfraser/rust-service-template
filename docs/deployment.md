@@ -1,34 +1,48 @@
 # Deployment
 
-The two images a release ships, and how to probe the service.
+A release ships two images: the service, and the migrations that must run before it. This doc covers both, and how to
+point Kubernetes probes at the service.
 
 ## Service image
 
-The `Dockerfile` builds a release binary and copies it into `gcr.io/distroless/cc-debian13:nonroot` (no shell or
-package manager, non-root). It checks queries against `.sqlx/`, so it needs no database. Dependencies compile in their
-own [cargo-chef](https://github.com/LukeMathWalker/cargo-chef) layer, so a code change rebuilds only the service.
+The `Dockerfile` builds a release binary and copies it onto `gcr.io/distroless/cc-debian13:nonroot`, so the image has no
+shell or package manager and runs as a non-root user. It checks queries against `.sqlx/`, so the build needs no
+database. Dependencies compile in their own [cargo-chef](https://github.com/LukeMathWalker/cargo-chef) layer, so a code
+change rebuilds only the service.
 
 ## Migrations image
 
-`db/Dockerfile` builds a **migrations image**: dbmate with `db/migrations/` baked in. Build and tag it alongside the
-service image so each release ships its schema changes as a versioned artifact, and run it before the new service
-version starts (a pre-deploy job, Helm hook or init container):
+`db/Dockerfile` builds the migrations image: dbmate with `db/migrations/` built in. Build and tag it with the service
+image, so each release's schema changes ship as a versioned artifact. To release:
 
-```bash
-docker build -t todo-migrations db
-docker run --rm -e DATABASE_URL="postgres://user:pass@host:5432/todo" todo-migrations
-```
+1. Build the migrations image alongside the service image, with the same tag:
+   ```bash
+   docker build -t todo-migrations db
+   ```
+2. Run the migrations image against the database, before the new service version starts. Use a pre-deploy job, a Helm
+   hook or an init container:
+   ```bash
+   docker run --rm -e DATABASE_URL="postgres://user:pass@host:5432/todo" todo-migrations
+   ```
+3. Start the new service version.
 
-By default it waits for the database, runs `dbmate migrate --strict` (applies pending migrations in order, never
-creates the database), runs as a non-root user, and skips the schema dump. Compose and CI use this image, so its
-`FROM` line is the only place the dbmate image version is pinned. Compose overrides it for development: it mounts the
-working tree's `db/` and writes `db/schema.sql` back after migrating.
+By default the image waits for the database, then runs `dbmate migrate --strict`: it applies pending migrations in order
+and never creates the database. It runs as a non-root user and skips the schema dump.
+
+Compose, CI and the integration tests all use this image, so its `FROM` line is the only place the dbmate version is
+pinned. Compose changes it for development: it mounts the working tree's `db/` and writes `db/schema.sql` back after
+migrating.
 
 ## Health probes
 
-Point the `livenessProbe` at `/health/live`, and the `readinessProbe` (and a `startupProbe`, if you use one) at
-`/health/ready`. A Postgres, Redis or OpenFGA outage then takes replicas out of the load balancer instead of restarting
-them, which wouldn't bring the dependency back. Database waits are bounded too (`DATABASE_ACQUIRETIMEOUT`,
-`DATABASE_STATEMENTTIMEOUT` in [Configuration](../README.md#configuration)), so requests fail fast while Postgres is
-down rather than queueing. A statement that's long by design, such as a backfill run as a job, raises its own limit
-inside its transaction (`SET LOCAL statement_timeout = '10min'`) instead of loosening the default for every request.
+- **Which endpoint.** On Kubernetes, point the `livenessProbe` at `/health/live`, and the `readinessProbe` (and a
+  `startupProbe`, if you use one) at `/health/ready`.
+- **Why.** Liveness checks only the process. A Postgres, Redis or OpenFGA outage then takes replicas out of the load
+  balancer instead of restarting them, which wouldn't bring the dependency back.
+- **Bounded waits.** Requests fail fast while Postgres is down, instead of queueing: a wait for a pool connection is
+  bounded by `DATABASE_ACQUIRETIMEOUT`, and each statement by `DATABASE_STATEMENTTIMEOUT`
+  ([Configuration](../README.md#configuration)).
+- **Long statements.** A statement that's long by design, such as a backfill run as a job, raises its own limit inside
+  its transaction (`SET LOCAL statement_timeout = '10min'`) instead of loosening the default for every request.
+
+What the endpoints check is in [Observability](observability.md#health).
