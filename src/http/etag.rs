@@ -2,10 +2,10 @@
 
 use crate::core::precondition::VersionPrecondition;
 
-/// The `ETag` of a resource at `version`. An `Option` because the generated response headers are.
+/// The `ETag` of a resource at `version`.
 #[must_use]
-pub fn etag(version: i64) -> Option<String> {
-    Some(format!("\"{version}\""))
+pub fn etag(version: i64) -> String {
+    format!("\"{version}\"")
 }
 
 /// The precondition an `If-Match` header states, or `None` without one. `*` is [`VersionPrecondition::Any`].
@@ -33,7 +33,7 @@ mod tests {
 
     #[test]
     fn an_etag_is_the_version_in_double_quotes() {
-        assert_eq!(etag(3).as_deref(), Some("\"3\""));
+        assert_eq!(etag(3), "\"3\"");
     }
 
     #[test]
