@@ -351,6 +351,7 @@ pub enum UpdateTodoListResponse {
     Ok(TodoListResponse, UpdateTodoListResponseOkHeaders),
     BadRequest(ApiProblem),
     Unauthorized(ApiProblem),
+    Forbidden(ApiProblem),
     NotFound(ApiProblem),
     Status412(ApiProblem),
     UnprocessableEntity(ApiProblem),
@@ -395,6 +396,17 @@ impl IntoResponse for UpdateTodoListResponse {
             }
             Self::Unauthorized(body) => {
                 let mut response = (StatusCode::UNAUTHORIZED, Json(body)).into_response();
+                let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
+                else {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                };
+                response
+                    .headers_mut()
+                    .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                response
+            }
+            Self::Forbidden(body) => {
+                let mut response = (StatusCode::FORBIDDEN, Json(body)).into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
                 else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -463,6 +475,7 @@ pub enum DeleteTodoListResponse {
     NoContent,
     BadRequest(ApiProblem),
     Unauthorized(ApiProblem),
+    Forbidden(ApiProblem),
     NotFound(ApiProblem),
     Status412(ApiProblem),
     Default(StatusCode, ApiProblem),
@@ -484,6 +497,17 @@ impl IntoResponse for DeleteTodoListResponse {
             }
             Self::Unauthorized(body) => {
                 let mut response = (StatusCode::UNAUTHORIZED, Json(body)).into_response();
+                let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
+                else {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                };
+                response
+                    .headers_mut()
+                    .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                response
+            }
+            Self::Forbidden(body) => {
+                let mut response = (StatusCode::FORBIDDEN, Json(body)).into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
                 else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -620,6 +644,7 @@ pub enum CreateTodoInListResponse {
     Created(TodoResponse, CreateTodoInListResponseCreatedHeaders),
     BadRequest(ApiProblem),
     Unauthorized(ApiProblem),
+    Forbidden(ApiProblem),
     NotFound(ApiProblem),
     UnprocessableEntity(ApiProblem),
     Default(StatusCode, ApiProblem),
@@ -663,6 +688,17 @@ impl IntoResponse for CreateTodoInListResponse {
             }
             Self::Unauthorized(body) => {
                 let mut response = (StatusCode::UNAUTHORIZED, Json(body)).into_response();
+                let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
+                else {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                };
+                response
+                    .headers_mut()
+                    .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                response
+            }
+            Self::Forbidden(body) => {
+                let mut response = (StatusCode::FORBIDDEN, Json(body)).into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
                 else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -816,6 +852,7 @@ pub enum UpdateTodoInListResponse {
     Ok(TodoResponse, UpdateTodoInListResponseOkHeaders),
     BadRequest(ApiProblem),
     Unauthorized(ApiProblem),
+    Forbidden(ApiProblem),
     NotFound(ApiProblem),
     Status412(ApiProblem),
     UnprocessableEntity(ApiProblem),
@@ -860,6 +897,17 @@ impl IntoResponse for UpdateTodoInListResponse {
             }
             Self::Unauthorized(body) => {
                 let mut response = (StatusCode::UNAUTHORIZED, Json(body)).into_response();
+                let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
+                else {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                };
+                response
+                    .headers_mut()
+                    .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                response
+            }
+            Self::Forbidden(body) => {
+                let mut response = (StatusCode::FORBIDDEN, Json(body)).into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
                 else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -928,6 +976,7 @@ pub enum DeleteTodoInListResponse {
     NoContent,
     BadRequest(ApiProblem),
     Unauthorized(ApiProblem),
+    Forbidden(ApiProblem),
     NotFound(ApiProblem),
     Status412(ApiProblem),
     Default(StatusCode, ApiProblem),
@@ -949,6 +998,17 @@ impl IntoResponse for DeleteTodoInListResponse {
             }
             Self::Unauthorized(body) => {
                 let mut response = (StatusCode::UNAUTHORIZED, Json(body)).into_response();
+                let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
+                else {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                };
+                response
+                    .headers_mut()
+                    .insert(::axum::http::header::CONTENT_TYPE, content_type);
+                response
+            }
+            Self::Forbidden(body) => {
+                let mut response = (StatusCode::FORBIDDEN, Json(body)).into_response();
                 let Ok(content_type) = ::axum::http::HeaderValue::from_bytes("application/problem+json".as_bytes())
                 else {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
