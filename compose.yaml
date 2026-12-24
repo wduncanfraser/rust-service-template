@@ -131,6 +131,11 @@ services:
     volumes:
     - valkey_data:/data
 
+  # Run by contracts/lint.sh and contracts/build.sh; pinned here so Dependabot updates it. `up` never starts it.
+  redocly:
+    image: redocly/cli:2.98.0
+    profiles: [tools]
+
 volumes:
   db_data:
   valkey_data:

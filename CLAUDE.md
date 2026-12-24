@@ -75,6 +75,9 @@ spec to `target/codegen/` with the `ProblemDetails` schema renamed to `ApiProble
 `ProblemDetails` shadows it: openapi-to-rust#140), generates, and runs `cargo fmt -p todo-api`. CI regenerates and
 fails on any diff. When the generator's `REQUIRED_DEPS.toml` changes, update `api/Cargo.toml` to match.
 
+Contract changes within `/api/v1` must be backward compatible: CI's `api-breaking-changes` job (oasdiff against `main`)
+fails on a break, and a breaking change means a new path version (README's API versioning section).
+
 Generated trait methods get only parsed parameters, not the request: per-request context comes from middleware
 through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::current_request_id()`).
 
@@ -230,10 +233,10 @@ an allowlist (`.dockerignore`): a new file the build needs must be added there. 
 
 ### Image pins
 
-Image tags live in `compose.yaml` and the Dockerfiles (Dependabot-tracked) and are copied into workflow `services:` and
-the integration tests (`tests/integration/support.rs`). `scripts/check-image-pins.sh` fails CI if a copy differs;
-`--fix` rewrites the copies. Change an image tag in `compose.yaml`/the Dockerfile first, then run the script with
-`--fix`.
+Image tags live in `compose.yaml` and the Dockerfiles (Dependabot-tracked; `redocly/cli`, used by `contracts/*.sh`, is a
+`compose.yaml` service under the `tools` profile) and are copied into workflow `services:` and the integration tests
+(`tests/integration/support.rs`). `scripts/check-image-pins.sh` fails CI if a copy differs; `--fix` rewrites the copies.
+Change an image tag in `compose.yaml`/the Dockerfile first, then run the script with `--fix`.
 
 ## Style
 
