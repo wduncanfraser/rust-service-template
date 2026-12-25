@@ -54,7 +54,8 @@ Cargo workspace:
     under `API_BASE_PATH` (`/api/v1`).
   - `http/`: `problem` (`Problem`, shared `types`/`messages`, `parse_id`), `handler` (`respond!`, `user()`),
     `middleware` (request id, access log, panic recovery and hook), `contract` (rewrites the generated router's
-    rejections), `page` (`page_request`, `pagination`).
+    rejections), `page` (`page_request`, `pagination`), `server` (the HTTP/1.1 server: `axum::serve` has no timer,
+    so this one sets the 10 s `HEADER_READ_TIMEOUT`, which also closes idle connections).
   - `authn/`: `UserSession`, `Signer` (cookie HMAC), `SessionStore` (Redis), `DiscordProvider`, `Authenticator`
     (`GET /login`, `/callback`, `/sessions`; `POST /logout`) and `require_session`.
   - `telemetry/`: `init` (JSON logs; tracer and meter providers from `OTEL_*`; process and Tokio metrics), `Metrics`

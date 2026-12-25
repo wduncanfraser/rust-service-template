@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, completed_at, todo_list_id, created_by_user_id, created_at, updated_at, version\n         FROM todo WHERE id = $1 AND todo_list_id = $2 FOR UPDATE",
+  "query": "SELECT id, name, completed_at, todo_list_id, created_by_user_id, created_at, updated_at, version\n         FROM todo WHERE id = $1 AND todo_list_id = $2 FOR NO KEY UPDATE",
   "describe": {
     "columns": [
       {
@@ -109,5 +109,5 @@
       false
     ]
   },
-  "hash": "6d47dfecba1044b901a87f044c357a4f992ecdd86441966e3f333bdec80e4468"
+  "hash": "67856ef94d54b4b1a597ed1c81e958d74c670bf9d9d718800cea482fbb255d48"
 }

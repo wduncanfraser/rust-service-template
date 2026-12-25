@@ -9,7 +9,7 @@ use std::time::Duration;
 use sqlx::PgTransaction;
 use sqlx::postgres::PgQueryResult;
 
-/// How long `SELECT ... FOR UPDATE` waits for a row lock before failing with
+/// How long `SELECT ... FOR NO KEY UPDATE` waits for a row lock before failing with
 /// [`RepositoryError::LockTimeout`].
 pub const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 

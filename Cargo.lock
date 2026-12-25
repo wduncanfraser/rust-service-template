@@ -3068,6 +3068,8 @@ dependencies = [
  "hex",
  "hmac",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "jiff 1.1.1",
  "libtest-mimic",
  "openfga-client",
