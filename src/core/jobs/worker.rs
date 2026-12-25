@@ -23,6 +23,8 @@ const LEASE_MARGIN: Duration = Duration::from_mins(1);
 
 /// How often the started worker samples the queue into the gauges.
 const QUEUE_SAMPLE_INTERVAL: Duration = Duration::from_secs(15);
+/// The longest a loop waits before claiming again after failed claims, such as during a database outage.
+const MAX_CLAIM_RETRY_WAIT: Duration = Duration::from_secs(30);
 
 /// Runs due jobs with the handlers for their kinds. Cloning shares it.
 ///
@@ -112,7 +114,8 @@ impl Worker {
     }
 
     /// Starts the worker loops. Each claims and runs one job at a time, and looks again after the poll interval
-    /// (`JOBS_POLL_INTERVAL`) when none is due.
+    /// (`JOBS_POLL_INTERVAL`) when none is due. After a failed claim it waits twice as long each time, up to 30
+    /// seconds, so a database outage isn't logged every poll; a successful claim resets the wait.
     #[must_use]
     pub fn start(&self) -> RunningWorkers {
         let (stop, stopped) = watch::channel(false);
@@ -134,13 +137,25 @@ impl Worker {
             let worker = self.clone();
             let mut stopped = stopped.clone();
             tasks.spawn(async move {
+                let mut failures = 0;
                 while !*stopped.borrow() {
-                    if worker.run_due(1).await > 0 {
-                        continue;
-                    }
+                    let wait = match worker.claim_and_run(1).await {
+                        Some(0) => {
+                            failures = 0;
+                            worker.inner.poll_interval
+                        }
+                        Some(_) => {
+                            failures = 0;
+                            continue;
+                        }
+                        None => {
+                            failures += 1;
+                            claim_retry_wait(worker.inner.poll_interval, failures)
+                        }
+                    };
                     tokio::select! {
                         _ = stopped.changed() => {}
-                        () = tokio::time::sleep(worker.inner.poll_interval) => {}
+                        () = tokio::time::sleep(wait) => {}
                     }
                 }
             });
@@ -155,6 +170,11 @@ impl Worker {
     /// loops therefore claim one job at a time: a slow job holds only its own loop. Calling this with a larger
     /// `limit` suits tests and one-off runs, not a worker loop.
     pub async fn run_due(&self, limit: u16) -> usize {
+        self.claim_and_run(limit).await.unwrap_or(0)
+    }
+
+    /// [`Self::run_due`], returning `None` when the claim failed.
+    async fn claim_and_run(&self, limit: u16) -> Option<usize> {
         if !self.inner.registered.load(Ordering::Relaxed) {
             self.register_schedules().await;
         }
@@ -167,7 +187,7 @@ impl Worker {
             Ok(jobs) => jobs,
             Err(error) => {
                 tracing::error!(error = %ErrorChain(&error), "couldn't claim jobs");
-                return 0;
+                return None;
             }
         };
         let count = jobs.len();
@@ -177,7 +197,7 @@ impl Worker {
             runs.spawn(async move { worker.run(job).await });
         }
         runs.join_all().await;
-        count
+        Some(count)
     }
 
     /// Samples the queue into the `jobs.due`, `jobs.dead` and `jobs.lag` gauges. Kinds this worker runs report 0 when
@@ -387,5 +407,26 @@ impl RunningWorkers {
         if finished.is_err() {
             tracing::warn!("jobs still running at shutdown; they'll be reclaimed when their leases pass");
         }
+    }
+}
+
+/// How long a loop waits after its `failures`-th failed claim in a row: the poll interval, doubled for each further
+/// failure, up to [`MAX_CLAIM_RETRY_WAIT`] (or the poll interval, if that's longer).
+fn claim_retry_wait(poll: Duration, failures: u32) -> Duration {
+    let doublings = failures.saturating_sub(1).min(16);
+    poll.saturating_mul(1 << doublings).min(MAX_CLAIM_RETRY_WAIT.max(poll))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claim_retry_wait_doubles_up_to_the_cap() {
+        let poll = Duration::from_secs(1);
+        let waits: Vec<u64> = (1..=7).map(|n| claim_retry_wait(poll, n).as_secs()).collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30]);
+        assert_eq!(claim_retry_wait(poll, u32::MAX), MAX_CLAIM_RETRY_WAIT);
+        assert_eq!(claim_retry_wait(Duration::from_mins(1), 3), Duration::from_mins(1));
     }
 }

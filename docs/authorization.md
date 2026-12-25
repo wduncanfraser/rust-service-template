@@ -84,3 +84,8 @@ children inherit the parent's permissions. In this template the parent is a todo
 - **First use.** The store and its latest model are looked up on first use, not at startup, so the service starts while
   OpenFGA is down or not yet provisioned. A failed lookup is retried by the next call. Once found, they're kept, so a
   new model version takes effect at the next start.
+- **Changing the model.** Write the new model to the store (`fga model write`) before deploying the code that uses it.
+  Replicas already running keep the model they loaded. Any replica that starts later loads the newest model, even one
+  still running the old code, so the new model must work for the old code too. Add relations first, and remove one only
+  after no running version checks it. If a new relation needs tuples for existing resources, write them with a backfill
+  job before relying on them.
