@@ -193,7 +193,8 @@ jobs:
       run: make generate-api
 
     - name: Check for uncommitted changes
-      run: git diff --exit-code
+      # Marking new files as intended to add makes them show in the diff; ignored files stay out.
+      run: git add --intent-to-add . && git diff --exit-code
 
   db-codegen:
     runs-on: ubuntu-24.04
