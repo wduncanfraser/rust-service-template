@@ -43,9 +43,10 @@ Dependabot covers Cargo (the root and `tools/`), the Rust toolchain, Actions, Do
 
 After an image bump, `.github/workflows/dependabot-fixups.yml` updates the copied image tags (next section) and pushes
 the result to the PR branch. It pushes with a token stored as the Dependabot secret `DEPENDABOT_PUSH_TOKEN` (Settings →
-Secrets and variables → Dependabot): a fine-grained token with **Contents: read and write** on this repository. A push
-made with the default `GITHUB_TOKEN` wouldn't run CI again. Without the secret, the workflow skips with a warning; run
-`scripts/check-image-pins.sh --fix` on the PR branch and push instead.
+Secrets and variables → Dependabot): a fine-grained token with **Contents** and **Workflows** read and write on this
+repository. It needs Workflows because the copied tags include `.github/workflows/delivery.yml`'s, and GitHub refuses a
+push that changes a workflow without it. A push made with the default `GITHUB_TOKEN` wouldn't run CI again. Without the
+secret, the workflow skips with a warning; run `scripts/check-image-pins.sh --fix` on the PR branch and push instead.
 
 ## Image pins
 

@@ -62,7 +62,8 @@ migrating.
   bounded by `DATABASE_ACQUIRETIMEOUT`, and each statement by `DATABASE_STATEMENTTIMEOUT`
   ([Configuration](../README.md#configuration)).
 - **Clients.** A client has 10 seconds to send a request's headers, and a kept-alive connection waiting for its next
-  request is closed after the same 10 seconds, so slow or idle clients can't hold connections open.
+  request is closed after the same 10 seconds. Reading a request's body has no time limit: the ingress or proxy in front
+  reads the body before passing the request on, and drops a client that sends it too slowly.
 - **Other dependencies.** A session lookup or write gives up after 3 seconds in all, reconnecting within that time if
   the Valkey connection dropped. A call to OpenFGA or Discord waits at most 10 seconds, and connecting to either at most
   5. OpenFGA calls aren't retried: a failed call fails the request, and a job retries through the queue.
