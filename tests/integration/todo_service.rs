@@ -15,6 +15,7 @@ pub fn tests() -> Vec<Test> {
         create_rejects_an_empty_name,
         create_in_an_unreadable_list_is_list_not_found,
         create_in_a_read_only_list_is_forbidden,
+        create_in_a_deleted_list_is_list_not_found,
         get_through_another_list_is_not_found,
         update_completes_and_reopens,
         delete_removes_the_todo_and_its_tuple,
@@ -62,6 +63,28 @@ async fn create_in_an_unreadable_list_is_list_not_found(cx: TestContext) {
             list.id,
             TodoForCreate {
                 name: "Sneaky".to_owned(),
+            },
+            None,
+        )
+        .await;
+    assert!(
+        matches!(result, Err(TodoError::ListNotFound(id)) if id == list.id),
+        "{result:?}"
+    );
+}
+
+async fn create_in_a_deleted_list_is_list_not_found(cx: TestContext) {
+    let owner = user();
+    let list = create_list(&cx, &owner, "Gone").await;
+    cx.todo_lists().delete(&owner, list.id, None).await.expect("delete");
+    // The list's tuples stay until the job runs, so the check passes and the insert finds no list.
+    let result = cx
+        .todos()
+        .create(
+            &owner,
+            list.id,
+            TodoForCreate {
+                name: "Late".to_owned(),
             },
             None,
         )

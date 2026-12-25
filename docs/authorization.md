@@ -53,8 +53,9 @@ children inherit the parent's permissions. In this template the parent is a todo
 - **After the commit.** Postgres and OpenFGA can't share a transaction, so the cleanup doesn't run in the request. The
   delete commits the row's removal together with a [background job](background-jobs.md), `authorization.delete_tuples`.
   The job calls `delete_all_tuples_for` after the commit and retries until it succeeds; running it twice is harmless.
-- **Leftovers are harmless meanwhile.** Listings return only resources whose rows exist, and a check on a deleted
-  resource is a 404.
+- **Leftovers are harmless meanwhile.** Listings return only resources whose rows exist. A request for a deleted
+  resource passes its check but finds no row, so it's a 404. Adding a todo to a deleted list is a 404 too: the insert
+  fails on the list's foreign key.
 - **Limits.** Tuples written through a relation that a newer model removed aren't found. Only one level is cleaned:
   resources the database deletes along with this one (such as a list's todos, through `ON DELETE CASCADE`) lose their
   links to it but keep their own tuples. In this template a todo has no tuples of its own, so nothing is left behind.
