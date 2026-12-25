@@ -6,6 +6,20 @@ use redis::aio::ConnectionManager;
 
 use super::session::UserSession;
 
+/// Stores a refreshed session only if the stored one still has the refresh token the refresh used. KEYS: the
+/// session, the user's index. ARGV: that refresh token, the new session, its expiry and the current time in epoch
+/// milliseconds, the session id. One script, so nothing changes the session between the check and the write.
+const REPLACE_REFRESHED_SCRIPT: &str = r"
+local current = redis.call('GET', KEYS[1])
+if not current or cjson.decode(current).refreshToken ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[2], 'PXAT', ARGV[3])
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', ARGV[4])
+redis.call('ZADD', KEYS[2], ARGV[3], ARGV[5])
+redis.call('PEXPIREAT', KEYS[2], ARGV[3], 'NX')
+redis.call('PEXPIREAT', KEYS[2], ARGV[3], 'GT')
+return 1
+";
+
 /// A session store operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionStoreError {
@@ -83,6 +97,42 @@ impl SessionStore {
             .query_async::<()>(&mut self.connection.clone())
             .await?;
         Ok(())
+    }
+
+    /// Stores `session`, a refresh of the one stored under `id`, only if that one is still stored with
+    /// `previous_refresh_token`, the refresh token the refresh used. A session deleted in the meantime (a logout)
+    /// stays deleted, and one another request refreshed first is kept. It indexes the session like [`Self::write`].
+    ///
+    /// Returns whether it stored the session.
+    ///
+    /// # Errors
+    ///
+    /// Fails if Redis does.
+    #[tracing::instrument(
+        name = "EVAL",
+        skip_all,
+        fields(otel.kind = "client", db.system.name = "redis", db.operation.name = "EVAL")
+    )]
+    pub async fn replace_refreshed(
+        &self,
+        id: &str,
+        previous_refresh_token: &str,
+        session: &UserSession,
+    ) -> Result<bool, SessionStoreError> {
+        let value = serde_json::to_string(session)?;
+        let replaced: i64 = redis::cmd("EVAL")
+            .arg(REPLACE_REFRESHED_SCRIPT)
+            .arg(2)
+            .arg(session_key(id))
+            .arg(user_sessions_key(&session.user_id))
+            .arg(previous_refresh_token)
+            .arg(value)
+            .arg(session.expiration.timestamp_millis())
+            .arg(Utc::now().timestamp_millis())
+            .arg(id)
+            .query_async(&mut self.connection.clone())
+            .await?;
+        Ok(replaced == 1)
     }
 
     /// The session stored under `id`, if any.
