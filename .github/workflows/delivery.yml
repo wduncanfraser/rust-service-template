@@ -259,7 +259,7 @@ jobs:
     - name: Check for uncommitted changes
       # -I ignores hunks where all changed lines match the pattern.
       # db/schema.sql contains pg_dump/database version comments that vary by environment.
-      run: git diff --exit-code -I '-- Dumped (from database|by pg_dump) version'
+      run: git add --intent-to-add . && git diff --exit-code -I '-- Dumped (from database|by pg_dump) version'
 
   docker-build:
     runs-on: ubuntu-24.04

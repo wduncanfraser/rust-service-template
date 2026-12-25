@@ -16,6 +16,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::core::validation::Code;
 use crate::http::problem::{Problem, Source};
+use crate::telemetry::http::{CLIENT_CLOSED_REQUEST, IfDropped};
 
 /// Carries the request id in both directions.
 pub const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
@@ -89,12 +90,23 @@ pub async fn limit_body(State(max_bytes): State<usize>, request: Request, next: 
     }
 }
 
-/// Logs one line per request once it completes.
+/// Logs one line per request once it completes, or once its client goes away first (status
+/// [`CLIENT_CLOSED_REQUEST`]).
 pub async fn access_log(request: Request, next: Next) -> Response {
     let start = Instant::now();
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
+    let gone = IfDropped::new(|| {
+        tracing::info!(
+            method = %method,
+            path,
+            status = CLIENT_CLOSED_REQUEST,
+            duration_ms = start.elapsed().as_secs_f64() * 1000.0,
+            "request"
+        );
+    });
     let response = next.run(request).await;
+    gone.disarm();
     tracing::info!(
         method = %method,
         path,
