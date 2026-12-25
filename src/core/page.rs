@@ -21,6 +21,12 @@ impl PageRequest {
     pub fn offset(self) -> i64 {
         i64::from(self.page.get() - 1) * self.limit()
     }
+
+    /// Whether this page starts after the last of `total_rows` rows, so it has none.
+    #[must_use]
+    pub fn is_past(self, total_rows: u64) -> bool {
+        u64::from(self.page.get() - 1) * u64::from(self.page_size.get()) >= total_rows
+    }
 }
 
 /// One page of results, with the metadata describing it.
@@ -33,13 +39,14 @@ pub struct Page<T> {
 }
 
 impl<T> Page<T> {
-    /// A page with no rows, for a caller known to have access to nothing.
+    /// A page with no rows: the caller has access to nothing, or asked for a page past the last of
+    /// `total_rows` rows.
     #[must_use]
-    pub fn empty(request: PageRequest) -> Self {
+    pub fn empty(request: PageRequest, total_rows: u64) -> Self {
         Self {
             data: Vec::new(),
             request,
-            total_rows: 0,
+            total_rows,
         }
     }
 
@@ -79,6 +86,15 @@ mod tests {
     }
 
     #[test]
+    fn a_page_is_past_the_rows_when_it_starts_after_the_last() {
+        assert!(request(1, 20).is_past(0));
+        assert!(!request(1, 20).is_past(1));
+        assert!(!request(2, 20).is_past(21));
+        assert!(request(2, 20).is_past(20));
+        assert!(request(u32::MAX, 100).is_past(u64::from(u32::MAX)));
+    }
+
+    #[test]
     fn total_pages_rounds_up() {
         let page = |total_rows| Page::<()> {
             data: Vec::new(),
@@ -101,6 +117,8 @@ mod tests {
         assert_eq!(page.data, vec![10, 20]);
         assert_eq!(page.total_rows, 5);
         assert_eq!(page.total_pages(), 3);
-        assert_eq!(Page::<()>::empty(request(1, 20)).data, vec![]);
+        let past = Page::<()>::empty(request(3, 20), 25);
+        assert_eq!(past.data, vec![]);
+        assert_eq!(past.total_pages(), 2);
     }
 }

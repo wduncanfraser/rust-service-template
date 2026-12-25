@@ -136,9 +136,9 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
 ### HTTP edge
 
 - Middleware, outermost first: request id → `CatchPanicLayer` (500 problem) → access log → CORS → routes. Under
-  `/api/v1`: `require_session` (401 Problem) → `limit_body` (413 Problem, `SERVER_MAX_BODY_BYTES`) →
-  `idempotency::fingerprint_requests` (for a request with an `Idempotency-Key`) → `contract::rewrite_rejections` →
-  generated router → the feature modules' handlers.
+  `/api/v1`: `require_session` (401 Problem; a 500 if the session store fails) → `limit_body` (413 Problem,
+  `SERVER_MAX_BODY_BYTES`) → `idempotency::fingerprint_requests` (for a request with an `Idempotency-Key`) →
+  `contract::rewrite_rejections` → generated router → the feature modules' handlers.
 - The generated traits follow the spec's tags, and Rust can't split one trait's `impl` across modules.
   `todo_list::api::TodoListsHandler` implements `TodoListsApi`, which includes the operations on a list's todos (tag
   `todo-lists`); those are one-line calls into `todo::api` (`create_in_list`, ...), which holds the todo logic.

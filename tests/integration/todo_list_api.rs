@@ -16,6 +16,7 @@ pub fn tests() -> Vec<Test> {
         schema_violations_are_400,
         no_or_forged_session_is_401,
         lists_are_paged,
+        lists_created_together_page_in_one_order,
         paging_bounds_are_400,
         unknown_and_malformed_ids_are_404,
         only_canonical_ids_are_accepted,
@@ -134,6 +135,44 @@ async fn lists_are_paged(cx: TestContext) {
 
     let defaults = client.get(LISTS).await;
     assert_eq!(defaults.body["pagination"]["pageSize"], 20);
+
+    // A page past the last is empty, however far past.
+    for path in [LISTS, "/api/v1/todos"] {
+        let far = client.get(&format!("{path}?pageSize=2&page=2147483647")).await;
+        assert_eq!(far.status, 200, "{path}: {far:?}");
+        assert_eq!(far.body["data"], json!([]), "{path}: {far:?}");
+    }
+    let far = client.get(&format!("{LISTS}?pageSize=2&page=2147483647")).await;
+    assert_eq!(far.body["pagination"]["totalPages"], 2, "{far:?}");
+}
+
+/// Rows with the same `created_at` (made in one transaction, say) are ordered by id, so paging neither repeats
+/// nor skips them.
+async fn lists_created_together_page_in_one_order(cx: TestContext) {
+    let client = cx.signed_in(&user()).await;
+    let mut ids = Vec::new();
+    for name in ["a", "b", "c", "d", "e"] {
+        ids.push(
+            create(&client, json!({"name": name})).await["id"]
+                .as_str()
+                .expect("id")
+                .to_owned(),
+        );
+    }
+    sqlx::query("UPDATE todo_list SET created_at = '2026-01-01T00:00:00Z'")
+        .execute(&cx.pool)
+        .await
+        .expect("same created_at");
+
+    let mut paged = Vec::new();
+    for page in 1..=3 {
+        let response = client.get(&format!("{LISTS}?pageSize=2&page={page}")).await;
+        for list in response.body["data"].as_array().expect("data") {
+            paged.push(list["id"].as_str().expect("id").to_owned());
+        }
+    }
+    ids.sort();
+    assert_eq!(paged, ids);
 }
 
 async fn paging_bounds_are_400(cx: TestContext) {
