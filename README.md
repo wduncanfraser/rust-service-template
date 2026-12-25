@@ -32,7 +32,7 @@ api/                  todo-api crate: code generated from the spec (never edit a
   openapi/todo.yaml   the bundled spec, built from contracts/
 src/                  the service
   app.rs              the router, its middleware, and startup wiring
-  http/               Problem Details, request ids, access log, rejection rewrite, paging parameters, Swagger UI
+  http/               Problem Details, request ids, access log, rejection rewrite, paging parameters
   authn/              sessions, signed cookies, Discord OAuth, /login /callback /sessions, POST /logout
   telemetry/          logs, traces and metrics setup, the server span and HTTP metrics, /health/* and /metrics
   core/               shared building blocks: connection pool, paging, repository and service errors,
@@ -67,8 +67,8 @@ docs/                 topic documentation (below)
 
 Or run everything, the service included, with `docker compose up`. Compose won't start the service without `.env`.
 
-The service listens on `http://localhost:8080`. The API is under `/api/v1`, and Swagger UI is at `/swagger`. Compose
-publishes Postgres on 5432, Valkey on 6379 and OpenFGA on 8081. Traces are recorded but exported nowhere by default;
+The service listens on `http://localhost:8080`. The API is under `/api/v1`. Compose publishes Postgres on 5432, Valkey
+on 6379 and OpenFGA on 8081. Traces are recorded but exported nowhere by default;
 [Observability](docs/observability.md#tracing) shows how to send them to an OTLP backend.
 
 Store names aren't unique in OpenFGA. Without `OPENFGA_STOREID`, the service looks the store up by name on first use,

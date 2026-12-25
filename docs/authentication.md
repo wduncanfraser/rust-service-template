@@ -32,6 +32,9 @@ Valkey, through redis-rs. The browser holds only the session's id, in a signed c
   anything else (a 429 included), the session is still valid: the request goes ahead with it, and the next one tries the
   refresh again. A refresh that has started finishes even if the request is cancelled: Discord may already have replaced
   the refresh token.
+- **Logout during a refresh.** A refresh stores the new session only if the stored one still has the refresh token it
+  used. A logout while a refresh is under way therefore holds: the refresh's request is a 401, and the session isn't
+  brought back.
 - **Several requests at once.** A page often sends several requests together, and each one refreshes a session close
   to expiry. A provider that accepts a refresh token only once refuses all but the first. So after a refusal, the
   session is read again: if another request has already refreshed it, the request uses that session instead of
