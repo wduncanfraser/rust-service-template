@@ -1,5 +1,7 @@
 //! Sessions in Redis.
 
+use std::time::Duration;
+
 use chrono::Utc;
 use redis::AsyncCommands;
 use redis::aio::ConnectionManager;
@@ -20,6 +22,11 @@ redis.call('PEXPIREAT', KEYS[2], ARGV[3], 'GT')
 return 1
 ";
 
+/// How long a store call may take in all. The connection reconnects with retries (as after a Valkey restart), and
+/// each command has its own timeout; this caps their sum, so an unreachable Valkey fails the request after 3 seconds
+/// instead of holding it through every reconnect attempt.
+const SESSION_STORE_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// A session store operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionStoreError {
@@ -27,9 +34,13 @@ pub enum SessionStoreError {
     Redis(#[from] redis::RedisError),
     #[error("stored session is malformed")]
     Decode(#[from] serde_json::Error),
+    #[error("session store request timed out")]
+    Timeout,
 }
 
 /// Keeps sessions in Redis.
+///
+/// Each method gives up after 3 seconds in all, reconnects included.
 ///
 /// Each method is one client span, named for its main command, with `db.system.name = "redis"`.
 ///
@@ -66,37 +77,40 @@ impl SessionStore {
         fields(otel.kind = "client", db.system.name = "redis", db.operation.name = "SET")
     )]
     pub async fn write(&self, id: &str, session: &UserSession) -> Result<(), SessionStoreError> {
-        let value = serde_json::to_string(session)?;
-        let expires_at = u64::try_from(session.expiration.timestamp()).unwrap_or(0);
-        #[allow(clippy::cast_precision_loss)] // epoch milliseconds fit an f64 exactly until the year 287396
-        let score = session.expiration.timestamp_millis() as f64;
-        let index = user_sessions_key(&session.user_id);
-        let index_expires_at = session.expiration.timestamp_millis();
-        redis::pipe()
-            .atomic()
-            .set_options(
-                session_key(id),
-                value,
-                redis::SetOptions::default().with_expiration(redis::SetExpiry::EXAT(expires_at)),
-            )
-            .ignore()
-            .zrembyscore(&index, "-inf", Utc::now().timestamp_millis())
-            .ignore()
-            .zadd(&index, id, score)
-            .ignore()
-            .cmd("PEXPIREAT")
-            .arg(&index)
-            .arg(index_expires_at)
-            .arg("NX")
-            .ignore()
-            .cmd("PEXPIREAT")
-            .arg(&index)
-            .arg(index_expires_at)
-            .arg("GT")
-            .ignore()
-            .query_async::<()>(&mut self.connection.clone())
-            .await?;
-        Ok(())
+        bounded(async {
+            let value = serde_json::to_string(session)?;
+            let expires_at = u64::try_from(session.expiration.timestamp()).unwrap_or(0);
+            #[allow(clippy::cast_precision_loss)] // epoch milliseconds fit an f64 exactly until the year 287396
+            let score = session.expiration.timestamp_millis() as f64;
+            let index = user_sessions_key(&session.user_id);
+            let index_expires_at = session.expiration.timestamp_millis();
+            redis::pipe()
+                .atomic()
+                .set_options(
+                    session_key(id),
+                    value,
+                    redis::SetOptions::default().with_expiration(redis::SetExpiry::EXAT(expires_at)),
+                )
+                .ignore()
+                .zrembyscore(&index, "-inf", Utc::now().timestamp_millis())
+                .ignore()
+                .zadd(&index, id, score)
+                .ignore()
+                .cmd("PEXPIREAT")
+                .arg(&index)
+                .arg(index_expires_at)
+                .arg("NX")
+                .ignore()
+                .cmd("PEXPIREAT")
+                .arg(&index)
+                .arg(index_expires_at)
+                .arg("GT")
+                .ignore()
+                .query_async::<()>(&mut self.connection.clone())
+                .await?;
+            Ok(())
+        })
+        .await
     }
 
     /// Stores `session`, a refresh of the one stored under `id`, only if that one is still stored with
@@ -119,20 +133,23 @@ impl SessionStore {
         previous_refresh_token: &str,
         session: &UserSession,
     ) -> Result<bool, SessionStoreError> {
-        let value = serde_json::to_string(session)?;
-        let replaced: i64 = redis::cmd("EVAL")
-            .arg(REPLACE_REFRESHED_SCRIPT)
-            .arg(2)
-            .arg(session_key(id))
-            .arg(user_sessions_key(&session.user_id))
-            .arg(previous_refresh_token)
-            .arg(value)
-            .arg(session.expiration.timestamp_millis())
-            .arg(Utc::now().timestamp_millis())
-            .arg(id)
-            .query_async(&mut self.connection.clone())
-            .await?;
-        Ok(replaced == 1)
+        bounded(async {
+            let value = serde_json::to_string(session)?;
+            let replaced: i64 = redis::cmd("EVAL")
+                .arg(REPLACE_REFRESHED_SCRIPT)
+                .arg(2)
+                .arg(session_key(id))
+                .arg(user_sessions_key(&session.user_id))
+                .arg(previous_refresh_token)
+                .arg(value)
+                .arg(session.expiration.timestamp_millis())
+                .arg(Utc::now().timestamp_millis())
+                .arg(id)
+                .query_async(&mut self.connection.clone())
+                .await?;
+            Ok(replaced == 1)
+        })
+        .await
     }
 
     /// The session stored under `id`, if any.
@@ -146,8 +163,11 @@ impl SessionStore {
         fields(otel.kind = "client", db.system.name = "redis", db.operation.name = "GET")
     )]
     pub async fn read(&self, id: &str) -> Result<Option<UserSession>, SessionStoreError> {
-        let value: Option<String> = self.connection.clone().get(session_key(id)).await?;
-        Ok(value.map(|value| serde_json::from_str(&value)).transpose()?)
+        bounded(async {
+            let value: Option<String> = self.connection.clone().get(session_key(id)).await?;
+            Ok(value.map(|value| serde_json::from_str(&value)).transpose()?)
+        })
+        .await
     }
 
     /// Deletes the session and its index entry. A missing session isn't an error.
@@ -161,18 +181,21 @@ impl SessionStore {
         fields(otel.kind = "client", db.system.name = "redis", db.operation.name = "DEL")
     )]
     pub async fn invalidate(&self, id: &str) -> Result<(), SessionStoreError> {
-        let Some(session) = self.read(id).await? else {
-            return Ok(());
-        };
-        redis::pipe()
-            .atomic()
-            .zrem(user_sessions_key(&session.user_id), id)
-            .ignore()
-            .del(session_key(id))
-            .ignore()
-            .query_async::<()>(&mut self.connection.clone())
-            .await?;
-        Ok(())
+        bounded(async {
+            let Some(session) = self.read(id).await? else {
+                return Ok(());
+            };
+            redis::pipe()
+                .atomic()
+                .zrem(user_sessions_key(&session.user_id), id)
+                .ignore()
+                .del(session_key(id))
+                .ignore()
+                .query_async::<()>(&mut self.connection.clone())
+                .await?;
+            Ok(())
+        })
+        .await
     }
 
     /// The user's live sessions, pruning expired index entries first.
@@ -186,24 +209,34 @@ impl SessionStore {
         fields(otel.kind = "client", db.system.name = "redis", db.operation.name = "ZRANGE")
     )]
     pub async fn list_by_user(&self, user_id: &str) -> Result<Vec<UserSession>, SessionStoreError> {
-        let mut connection = self.connection.clone();
-        let key = user_sessions_key(user_id);
-        let () = connection
-            .zrembyscore(&key, "-inf", Utc::now().timestamp_millis())
-            .await?;
-        let ids: Vec<String> = connection.zrange(&key, 0, -1).await?;
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let keys: Vec<String> = ids.iter().map(|id| session_key(id)).collect();
-        let values: Vec<Option<String>> = redis::cmd("MGET").arg(&keys).query_async(&mut connection).await?;
-        // A session can expire between ZRANGE and MGET.
-        values
-            .into_iter()
-            .flatten()
-            .map(|value| serde_json::from_str(&value).map_err(SessionStoreError::from))
-            .collect()
+        bounded(async {
+            let mut connection = self.connection.clone();
+            let key = user_sessions_key(user_id);
+            let () = connection
+                .zrembyscore(&key, "-inf", Utc::now().timestamp_millis())
+                .await?;
+            let ids: Vec<String> = connection.zrange(&key, 0, -1).await?;
+            if ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let keys: Vec<String> = ids.iter().map(|id| session_key(id)).collect();
+            let values: Vec<Option<String>> = redis::cmd("MGET").arg(&keys).query_async(&mut connection).await?;
+            // A session can expire between ZRANGE and MGET.
+            values
+                .into_iter()
+                .flatten()
+                .map(|value| serde_json::from_str(&value).map_err(SessionStoreError::from))
+                .collect()
+        })
+        .await
     }
+}
+
+/// Runs a store call, giving up after [`SESSION_STORE_TIMEOUT`].
+async fn bounded<T>(call: impl Future<Output = Result<T, SessionStoreError>>) -> Result<T, SessionStoreError> {
+    tokio::time::timeout(SESSION_STORE_TIMEOUT, call)
+        .await
+        .map_err(|_| SessionStoreError::Timeout)?
 }
 
 fn session_key(id: &str) -> String {
@@ -212,4 +245,34 @@ fn session_key(id: &str) -> String {
 
 fn user_sessions_key(user_id: &str) -> String {
     format!("user:{user_id}:sessions")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+    use crate::app::session_store_connection;
+
+    /// A Valkey that refuses connections fails a store call after [`SESSION_STORE_TIMEOUT`], not after every
+    /// reconnect attempt.
+    #[tokio::test]
+    async fn a_store_call_gives_up_after_the_timeout() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        drop(listener); // nothing listens there now
+        let connection =
+            session_store_connection(redis::Client::open(format!("redis://127.0.0.1:{port}")).expect("client"))
+                .expect("connection");
+
+        let start = Instant::now();
+        let result = SessionStore::new(connection).read("session-id").await;
+
+        assert!(matches!(result, Err(SessionStoreError::Timeout)), "{result:?}");
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed >= SESSION_STORE_TIMEOUT && elapsed < SESSION_STORE_TIMEOUT + Duration::from_millis(500),
+            "{elapsed:?}"
+        );
+    }
 }
