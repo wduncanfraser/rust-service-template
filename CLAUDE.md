@@ -53,7 +53,7 @@ Cargo workspace:
   - `app.rs`: `AppState::new` (startup wiring) and `router` (routes and middleware); API routes are nested
     under `API_BASE_PATH` (`/api/v1`).
   - `http/`: `problem` (`Problem`, shared `types`/`messages`, `parse_id`), `handler` (`respond!`, `user()`),
-    `middleware` (request id, access log, panic response), `contract` (rewrites the generated router's
+    `middleware` (request id, access log, panic recovery and hook), `contract` (rewrites the generated router's
     rejections), `page` (`page_request`, `pagination`), `swagger`.
   - `authn/`: `UserSession`, `Signer` (cookie HMAC), `SessionStore` (Redis), `DiscordProvider`, `Authenticator`
     (`GET /login`, `/callback`, `/sessions`; `POST /logout`) and `require_session`.
@@ -135,7 +135,10 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
 
 ### HTTP edge
 
-- Middleware, outermost first: request id → `CatchPanicLayer` (500 problem) → access log → CORS → routes. Under
+- Middleware, outermost first: request id → access log → `CatchPanicLayer` (500 problem) → CORS → routes, so a
+  panicked request still gets its access log line (`middleware::log_and_recover`). `main.rs` installs a panic hook
+  (`middleware::install_panic_hook`) that logs every panic, in a handler or a job, once with its location, backtrace
+  and the current span's `request_id`. Under
   `/api/v1`: `require_session` (401 Problem; a 500 if the session store fails) → `limit_body` (413 Problem,
   `SERVER_MAX_BODY_BYTES`) → `idempotency::fingerprint_requests` (for a request with an `Idempotency-Key`) →
   `contract::rewrite_rejections` → generated router → the feature modules' handlers.
@@ -186,7 +189,8 @@ sets the kind's `max_attempts` and `timeout` (per kind, in code; `JOBS_RETENTION
 deployment settings); add it to the `Worker::new` call in `AppState::new` (and in `TestContext::jobs`). `Worker::new`
 adds `PurgeJobHandler` itself. Handlers must be idempotent (at-least-once: a lost lease reruns one). An `interval` makes
 a kind recurring (one row, rescheduled after each run). The started worker samples the queue into the
-`jobs.due`/`jobs.dead`/`jobs.lag` gauges. `main.rs` starts the workers next to the server and stops them on shutdown;
+`jobs.due`/`jobs.dead`/`jobs.lag` gauges. After a failed claim a loop waits twice as long each time, from the poll
+interval up to 30 s (`MAX_CLAIM_RETRY_WAIT`), so a database outage isn't logged every poll. `main.rs` starts the workers next to the server and stops them on shutdown;
 `JOBS_WORKERS=0` runs none. Integration tests run jobs with `cx.run_due_jobs()` and count them with
 `cx.job_count(kind)`. Semantics are in `docs/background-jobs.md`.
 

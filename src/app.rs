@@ -4,7 +4,6 @@ use axum::Router;
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::response::IntoResponse;
-use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use std::sync::Arc;
@@ -20,7 +19,7 @@ use crate::core::idempotency::{self, Idempotency};
 use crate::core::jobs::Worker;
 use crate::http::contract::rewrite_rejections;
 use crate::http::idempotency::fingerprint_requests;
-use crate::http::middleware::{access_log, limit_body, panic_response, request_id};
+use crate::http::middleware::{limit_body, log_and_recover, request_id};
 use crate::http::problem::{Problem, types};
 use crate::http::swagger;
 use crate::telemetry::http::RequestMetrics;
@@ -108,7 +107,7 @@ impl AppState {
 
 /// Builds the application router.
 ///
-/// Request flow: server span and metrics → request id → panic recovery → access log → CORS → routes. Under
+/// Request flow: server span and metrics → request id → access log → panic recovery → CORS → routes. Under
 /// `/api/v1`: session check (401 without one) → body limit (413) → the generated router (request validation, then the
 /// handler), whose rejections are rewritten into the contract's Problem Details. `/health/live`, `/health/ready` and
 /// `/metrics` need no session.
@@ -125,15 +124,14 @@ pub fn router(state: AppState) -> Router {
         .layer(from_fn_with_state(state.max_body_bytes, limit_body))
         .layer(from_fn_with_state(state.authenticator.clone(), require_session));
 
-    Router::new()
+    let routes = Router::new()
         .nest(API_BASE_PATH, api)
         .merge(state.authenticator.routes())
         .merge(swagger::routes())
         .merge(telemetry::routes(state.monitoring))
         .route_layer(from_fn(telemetry::http::record_route))
-        .layer(cors(&state.cors))
-        .layer(from_fn(access_log))
-        .layer(CatchPanicLayer::custom(panic_response))
+        .layer(cors(&state.cors));
+    log_and_recover(routes)
         .layer(from_fn(request_id))
         .layer(from_fn_with_state(request_metrics, telemetry::http::trace))
 }
