@@ -1,14 +1,18 @@
 //! Middleware around every route: request ids, access logging and panic recovery.
 
 use std::any::Any;
+use std::backtrace::Backtrace;
+use std::panic::PanicHookInfo;
 use std::time::Instant;
 
+use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{HeaderName, HeaderValue, header};
-use axum::middleware::Next;
+use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
+use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::core::validation::Code;
 use crate::http::problem::{Problem, Source};
@@ -101,21 +105,96 @@ pub async fn access_log(request: Request, next: Next) -> Response {
     response
 }
 
-/// The response after a handler panics: a 500 Problem Details, for `tower_http::catch_panic`.
+/// Wraps `router` in the access log, with panic recovery inside it: a handler that panics is answered with a 500
+/// Problem Details, and logged as a request like any other.
+pub fn log_and_recover(router: Router) -> Router {
+    router
+        .layer(CatchPanicLayer::custom(panic_response))
+        .layer(from_fn(access_log))
+}
+
+/// The response after a handler panics: a 500 Problem Details, for `tower_http::catch_panic`. The panic itself is
+/// logged by [`log_panic`].
 #[allow(clippy::needless_pass_by_value)] // the signature `CatchPanicLayer::custom` takes
-pub fn panic_response(panic: Box<dyn Any + Send + 'static>) -> Response {
-    let message = panic
+fn panic_response(_panic: Box<dyn Any + Send + 'static>) -> Response {
+    Problem::server_error().into_response()
+}
+
+/// Logs every panic, in a handler, a job or anywhere else, as one error with its location and a backtrace. It runs
+/// on the panicking thread, inside the current span, so a handler's panic carries its request id.
+pub fn install_panic_hook() {
+    std::panic::set_hook(Box::new(log_panic));
+}
+
+fn log_panic(info: &PanicHookInfo<'_>) {
+    let payload = info.payload();
+    let message = payload
         .downcast_ref::<&str>()
         .map(ToString::to_string)
-        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
         .unwrap_or_default();
-    tracing::error!(panic = message, "handler panicked");
-    Problem::server_error().into_response()
+    let location = info.location().map_or_else(String::new, ToString::to_string);
+    tracing::error!(panic = message, location, backtrace = %Backtrace::force_capture(), "panicked");
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use axum::routing::get;
+    use tower::ServiceExt as _;
+    use tracing::field::{Field, Visit};
+    use tracing_subscriber::layer::{Context, SubscriberExt as _};
+
     use super::*;
+
+    /// Collects the `status` of each access log line.
+    #[derive(Clone, Default)]
+    struct AccessLines(Arc<Mutex<Vec<u64>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for AccessLines {
+        fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+            struct Fields {
+                message: String,
+                status: Option<u64>,
+            }
+            impl Visit for Fields {
+                fn record_u64(&mut self, field: &Field, value: u64) {
+                    if field.name() == "status" {
+                        self.status = Some(value);
+                    }
+                }
+                fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+                    if field.name() == "message" {
+                        self.message = format!("{value:?}");
+                    }
+                }
+            }
+            let mut fields = Fields {
+                message: String::new(),
+                status: None,
+            };
+            event.record(&mut fields);
+            if let (true, Some(status)) = (fields.message == "request", fields.status) {
+                self.0.lock().expect("not poisoned").push(status);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panicking_handler_is_a_logged_500() {
+        let lines = AccessLines::default();
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(lines.clone()));
+        let router = log_and_recover(Router::new().route("/boom", get(|| async { panic!("boom") })));
+
+        let response = router
+            .oneshot(Request::get("/boom").body(Body::empty()).expect("a valid request"))
+            .await
+            .expect("the router answers");
+
+        assert_eq!(response.status(), 500);
+        assert_eq!(*lines.0.lock().expect("not poisoned"), [500]);
+    }
 
     #[test]
     fn request_ids_are_bounded() {

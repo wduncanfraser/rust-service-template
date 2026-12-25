@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use rust_service_template::app::{self, AppState};
 use rust_service_template::config::Config;
 use rust_service_template::core::error::ErrorChain;
+use rust_service_template::http::middleware;
 use rust_service_template::telemetry::{self, Telemetry};
 
 #[tokio::main]
@@ -25,6 +26,7 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    middleware::install_panic_hook();
 
     let code = match run(&config, &telemetry).await {
         Ok(()) => ExitCode::SUCCESS,

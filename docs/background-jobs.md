@@ -33,7 +33,9 @@ Jobs today: `authorization.delete_tuples` ([Authorization](authorization.md)), `
   inspect, and it's never claimed again.
 - **Workers.** Each replica runs up to `JOBS_WORKERS` jobs at once (default 2). With `0`, a replica runs no jobs and
   only serves requests; it can still enqueue them. An idle worker looks for due jobs every `JOBS_POLL_INTERVAL` (default
-  `1s`). On shutdown, workers finish their current jobs within `SERVER_SHUTDOWN_TIMEOUT`.
+  `1s`). While Postgres is down, each failed look doubles the wait before the next, up to 30 seconds, so an outage is
+  logged a few times a minute instead of every second. On shutdown, workers finish their current jobs within
+  `SERVER_SHUTDOWN_TIMEOUT`.
 - **Clock.** Times come from the database (`now()`), so replicas whose clocks differ still agree on what's due.
 - **Removing a job kind.** Delete its handler. Workers claim only kinds they have a handler for, so the kind's rows are
   left alone. The hourly `jobs.purge_dead` job deletes them once they've gone untouched for `JOBS_RETENTION` (default 14

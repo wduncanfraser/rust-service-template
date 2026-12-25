@@ -33,6 +33,23 @@ Compose, CI and the integration tests all use this image, so its `FROM` line is 
 pinned. Compose changes it for development: it mounts the working tree's `db/` and writes `db/schema.sql` back after
 migrating.
 
+## Shutdown
+
+- **What happens.** On `SIGTERM` the service stops taking new requests. In-flight requests and running jobs get
+  `SERVER_SHUTDOWN_TIMEOUT` (15 seconds) to finish. A job still running then is stopped, and another replica runs it
+  again once its lease passes.
+- **A delay before stopping.** On Kubernetes, a pod is removed from the load balancer at about the same time it gets
+  `SIGTERM`, so a few requests can still arrive after shutdown starts. Add a short delay before the signal, with
+  Kubernetes's built-in `sleep` action (the image has no shell, so an `exec` of `sleep` won't work):
+  ```yaml
+  lifecycle:
+    preStop:
+      sleep:
+        seconds: 5
+  ```
+- **Grace period.** Kubernetes kills the pod after `terminationGracePeriodSeconds` (default 30). Keep it longer than the
+  `preStop` delay plus the shutdown time. The defaults fit: 5 + 15 seconds.
+
 ## Health probes
 
 - **Which endpoint.** On Kubernetes, point the `livenessProbe` at `/health/live`, and the `readinessProbe` (and a
