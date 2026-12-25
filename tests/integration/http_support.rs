@@ -1,14 +1,18 @@
 //! Drives the whole router in process, and stands in for Discord's OAuth endpoints.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use axum::Router;
 use axum::body::Body;
-use axum::extract::Form;
+use axum::extract::{Form, State};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::routing::{get, post};
 use chrono::{TimeDelta, Utc};
 use http_body_util::BodyExt;
 use rust_service_template::authn::{DiscordEndpoints, SessionStore, Signer, UserSession};
 use serde_json::{Value, json};
+use tokio::sync::Barrier;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -182,10 +186,42 @@ pub fn signed_cookie(id: &str) -> String {
     format!("{COOKIE_NAME}={}", signer.sign(id))
 }
 
+/// Refresh tokens the Discord stand-in holds, then refuses, as a provider refuses a refresh token another request has
+/// just used. While it holds one, a test can change the stored session, as that other request would.
+#[derive(Clone, Default)]
+pub struct HeldRefreshes(Arc<Mutex<HashMap<String, Arc<Barrier>>>>);
+
+impl HeldRefreshes {
+    /// Holds the next refresh with `token`. Wait on the returned barrier once for the refresh to arrive, and again to
+    /// let the stand-in refuse it.
+    pub fn hold(&self, token: &str) -> Arc<Barrier> {
+        let barrier = Arc::new(Barrier::new(2));
+        self.0
+            .lock()
+            .expect("held refreshes")
+            .insert(token.to_owned(), Arc::clone(&barrier));
+        barrier
+    }
+
+    fn take(&self, token: &str) -> Option<Arc<Barrier>> {
+        self.0.lock().expect("held refreshes").remove(token)
+    }
+}
+
 /// Serves stand-ins for Discord's token and identity endpoints on a local port, for the life of the runtime.
-pub async fn start_discord() -> DiscordEndpoints {
-    async fn token(Form(form): Form<Vec<(String, String)>>) -> (StatusCode, axum::Json<Value>) {
+pub async fn start_discord() -> (DiscordEndpoints, HeldRefreshes) {
+    async fn token(
+        State(held): State<HeldRefreshes>,
+        Form(form): Form<Vec<(String, String)>>,
+    ) -> (StatusCode, axum::Json<Value>) {
         let field = |name: &str| form.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+        if field("grant_type") == Some("refresh_token")
+            && let Some(barrier) = field("refresh_token").and_then(|token| held.take(token))
+        {
+            barrier.wait().await;
+            barrier.wait().await;
+            return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid_grant"})));
+        }
         let client_ok = field("client_id") == Some("test-client") && field("client_secret") == Some("test-secret");
         let access_token = match (field("grant_type"), field("code"), field("refresh_token")) {
             (Some("authorization_code"), Some(TOKEN_OUTAGE_CODE), _)
@@ -216,17 +252,20 @@ pub async fn start_discord() -> DiscordEndpoints {
         (StatusCode::OK, axum::Json(response))
     }
 
+    let held = HeldRefreshes::default();
     let app = Router::new()
         .route("/api/oauth2/token", post(token))
-        .route("/api/oauth2/@me", get(identity));
+        .route("/api/oauth2/@me", get(identity))
+        .with_state(held.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind the Discord stand-in");
     let address = listener.local_addr().expect("local address");
     tokio::spawn(async move { axum::serve(listener, app).await.expect("serve the Discord stand-in") });
-    DiscordEndpoints {
+    let endpoints = DiscordEndpoints {
         authorize: "https://discord.example/oauth2/authorize".to_owned(),
         token: format!("http://{address}/api/oauth2/token"),
         identity: format!("http://{address}/api/oauth2/@me"),
-    }
+    };
+    (endpoints, held)
 }

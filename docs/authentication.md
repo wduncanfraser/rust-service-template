@@ -17,7 +17,9 @@ Valkey, through redis-rs. The browser holds only the session's id, in a signed c
 
 ## Sessions
 
-- **Storage.** The session, with the user's OAuth tokens, is stored in Valkey. The tokens never reach the browser.
+- **Storage.** The session, with the user's OAuth tokens, is stored in Valkey. The tokens never reach the browser. Each
+  user's sessions are also listed in an index, for `GET /sessions`. The index expires with the user's last session, and
+  each session write drops the entries that have expired.
 - **Cookie.** The cookie holds the session id, signed (HMAC-SHA256) with `AUTHENTICATION_SESSIONSIGNINGKEY`. It's named
   by `AUTHENTICATION_SESSIONCOOKIENAME`, and it's `HttpOnly`, `SameSite=Lax`, and `Secure` when
   `AUTHENTICATION_OAUTH_CALLBACKURL` is `https`.
@@ -27,6 +29,10 @@ Valkey, through redis-rs. The browser holds only the session's id, in a signed c
   Discord refuses the refresh, or the session has no refresh token, the request is a 401 and the user signs in again. If
   Discord can't be reached, the session is still valid: the request goes ahead with it, and the next one tries the
   refresh again.
+- **Several requests at once.** A page often sends several requests together, and each one refreshes a session close
+  to expiry. A provider that accepts a refresh token only once refuses all but the first. So after a refusal, the
+  session is read again: if another request has already refreshed it, the request uses that session instead of
+  returning a 401.
 
 ## Requiring a session
 
