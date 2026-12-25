@@ -59,6 +59,8 @@ migrating.
 - **Bounded waits.** Requests fail fast while Postgres is down, instead of queueing: a wait for a pool connection is
   bounded by `DATABASE_ACQUIRETIMEOUT`, and each statement by `DATABASE_STATEMENTTIMEOUT`
   ([Configuration](../README.md#configuration)).
+- **Clients.** A client has 10 seconds to send a request's headers, and a kept-alive connection waiting for its next
+  request is closed after the same 10 seconds, so slow or idle clients can't hold connections open.
 - **Other dependencies.** A Valkey command waits at most 2 seconds, and a call to OpenFGA or Discord at most 10 seconds.
   Connecting to any of them waits at most 5 seconds. OpenFGA calls aren't retried: a failed call fails the request, and
   a job retries through the queue.

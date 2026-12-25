@@ -114,7 +114,7 @@ pub async fn get_for_update(tx: &mut PgTransaction<'_>, list_id: Uuid, id: Uuid)
     sqlx::query_as!(
         Todo,
         "SELECT id, name, completed_at, todo_list_id, created_by_user_id, created_at, updated_at, version
-         FROM todo WHERE id = $1 AND todo_list_id = $2 FOR UPDATE",
+         FROM todo WHERE id = $1 AND todo_list_id = $2 FOR NO KEY UPDATE",
         id,
         list_id,
     )

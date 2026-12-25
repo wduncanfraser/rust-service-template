@@ -27,6 +27,7 @@ pub fn tests() -> Vec<Test> {
         read_snapshot_hides_concurrent_writes,
         get_for_update_waits_for_the_lock_holder_to_commit,
         get_for_update_times_out_on_a_locked_row,
+        get_for_update_does_not_wait_on_a_todo_being_created,
     ]
 }
 
@@ -262,4 +263,22 @@ async fn get_for_update_times_out_on_a_locked_row(cx: TestContext) {
         .expect_err("lock held elsewhere");
     assert!(matches!(error, RepositoryError::LockTimeout(_)), "{error:?}");
     holder.rollback().await.expect("release");
+}
+
+/// A todo insert's foreign key check takes `FOR KEY SHARE` on its list until it commits; the update lock doesn't wait
+/// for it.
+async fn get_for_update_does_not_wait_on_a_todo_being_created(cx: TestContext) {
+    let list = insert_list(&cx.pool, "creating").await;
+    let mut creating = cx.pool.begin().await.expect("begin");
+    sqlx::query("SELECT 1 FROM todo_list WHERE id = $1 FOR KEY SHARE")
+        .bind(list.id)
+        .execute(&mut *creating)
+        .await
+        .expect("key share");
+
+    let mut updating = cx.pool.begin().await.expect("begin");
+    repository::get_for_update(&mut updating, list.id)
+        .await
+        .expect("not blocked by the key share lock");
+    creating.rollback().await.expect("release");
 }

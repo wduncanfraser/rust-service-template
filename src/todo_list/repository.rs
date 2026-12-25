@@ -95,7 +95,7 @@ pub async fn get_for_update(tx: &mut PgTransaction<'_>, id: Uuid) -> RepositoryR
     sqlx::query_as!(
         TodoList,
         "SELECT id, name, description, created_by_user_id, created_at, updated_at, version
-         FROM todo_list WHERE id = $1 FOR UPDATE",
+         FROM todo_list WHERE id = $1 FOR NO KEY UPDATE",
         id,
     )
     .fetch_optional(&mut **tx)
