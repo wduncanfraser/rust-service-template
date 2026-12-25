@@ -195,7 +195,12 @@ impl TodoService {
             .run(&mut tx, idempotent, async |tx| -> Result<Todo, TodoError> {
                 let todo = repository::insert(tx, &input.into_save(list_id, user_id))
                     .await
-                    .map_err(Unexpected::from)?;
+                    .map_err(|error| match error {
+                        // A todo's only constraints are its generated id and its list's foreign key: the list was
+                        // deleted after the check, before its tuples were.
+                        RepositoryError::ConstraintViolation(_) => TodoError::ListNotFound(list_id),
+                        error => Unexpected::from(error).into(),
+                    })?;
                 self.authorization
                     .write_tuples(&[parent_link(todo.id, list_id)])
                     .await?;
