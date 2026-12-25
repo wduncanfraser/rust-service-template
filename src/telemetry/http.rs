@@ -9,7 +9,7 @@ use axum::middleware::Next;
 use axum::response::Response;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Histogram, Meter};
-use opentelemetry::propagation::{Extractor, TextMapCompositePropagator, TextMapPropagator};
+use opentelemetry::propagation::{Extractor, Injector, TextMapCompositePropagator, TextMapPropagator};
 use opentelemetry::trace::TraceContextExt as _;
 use opentelemetry_sdk::propagation::{BaggagePropagator, TraceContextPropagator};
 use tracing::Instrument as _;
@@ -42,6 +42,12 @@ static PROPAGATOR: LazyLock<TextMapCompositePropagator> = LazyLock::new(|| {
         Box::new(BaggagePropagator::new()),
     ])
 });
+
+/// Puts the current span's trace context into `injector`, for a request to one of the service's own dependencies
+/// (OpenFGA), so its spans can join the trace. Third parties, such as Discord, get no trace context.
+pub fn inject_current_context(injector: &mut dyn Injector) {
+    PROPAGATOR.inject_context(&tracing::Span::current().context(), injector);
+}
 
 /// The route template a request matched, such as `/api/v1/todo-lists/{list-id}`. [`record_route`] puts it in
 /// the response's extensions for [`trace`].

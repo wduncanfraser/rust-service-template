@@ -30,7 +30,8 @@ and `.tools/` instead of `bin/`) and the batching comment in `.mergify.yml`, whi
 Environment variables have the same names and defaults as Go's, including `SERVER_PORT`, `SERVER_SHUTDOWN_TIMEOUT` and
 `LOG_LEVEL`. Kotlin differs in two ways: its `DATABASE_URL` default is an R2DBC URL
 (`r2dbc:postgresql://localhost:5432/todo`), and its shutdown settings are `KTOR_SHUTDOWN_GRACE_PERIOD` and
-`KTOR_SHUTDOWN_TIMEOUT` instead of `SERVER_SHUTDOWN_TIMEOUT`.
+`KTOR_SHUTDOWN_TIMEOUT` instead of `SERVER_SHUTDOWN_TIMEOUT`. That one is deliberate: Kotlin keeps Ktor's own two
+settings, which its engine reads in milliseconds.
 
 `JOBS_WORKERS`, `JOBS_RETENTION` (`336h`) and `JOBS_POLL_INTERVAL` (`1s`) are the same in all three, as is the `job`
 table and its semantics:
@@ -71,7 +72,6 @@ marks a deliberate difference.
 |---|---|---|---|
 | Replaying a create whose response was stored before resources had a `version` (within `IDEMPOTENCY_TTL` of the upgrade) | a 500: the stored body no longer decodes as the contract type the generated handler returns | the stored 201, without an `ETag`, as in Go | No: a transition-only case, and the generated responses are typed |
 | An empty `description` | item `GENERIC_VALIDATION_ERROR` (`Is invalid.`) | item `INVALID_SIZE`, as in Go | Until openapi-to-rust reports the failing branch of a nullable field: it validates `nullable` as `anyOf: [string, null]` and reports only the `anyOf` ([openapi-to-rust#142](https://github.com/gpu-cli/openapi-to-rust/issues/142)) |
-| Session cookie lifetime | `Max-Age` until the session expires, as in Go | a fixed `Max-Age` of 7 days, renewed when sign-in or a refresh sends the cookie again | Undecided |
 
 Everything else at the HTTP edge matches Kotlin and Go:
 
@@ -91,7 +91,11 @@ Everything else at the HTTP edge matches Kotlin and Go:
 - the incoming `X-Request-Id` rule (1–128 of `A-Z a-z 0-9 . _ + / = -`);
 - sign-in: the OAuth `state` cookie (cleared on every callback), a 401 for a callback without `code`, a mismatched state
   or a rejected code, and a 502 when Discord is unavailable;
-- sessions: `/sessions` without tokens, the Redis key layout, and refresh within a day of expiry;
+- sessions: `/sessions` without tokens, the Redis key layout, refresh within a day of expiry, and a session cookie that
+  expires with the session;
+- OpenFGA: without `OPENFGA_STOREID`, the store is looked up by `OPENFGA_STORENAME`, and the lookup fails if no store,
+  or more than one, has the name;
+- trace context: requests to OpenFGA carry it, and requests to Discord don't;
 - lock timeouts are 500s;
 - CORS allows the `http` and `https` origins of each `CORS_ALLOWEDHOSTS` entry, with credentials, and refuses a wildcard
   at startup. Any other origin is served without `Access-Control-Allow-Origin`. tower-http still sends
@@ -126,8 +130,6 @@ These don't change behavior:
 - **Migrations in tests.** Rust and Kotlin build and run the migrations image; Go applies `db/migrations` with the
   dbmate Go library.
 - **OpenFGA client.** Rust uses gRPC (openfga-client); Kotlin and Go use the official SDKs over HTTP.
-- **OpenFGA store lookup by name.** Rust fails the lookup if more than one store has the name; Kotlin and Go take the
-  first match. With `OPENFGA_STOREID` set, all three use the id.
 - **OpenFGA in tests.** Rust provisions with the `fga/provision` image; Go and Kotlin create the store and write the
   model with the SDK.
 - **Service errors.** Rust returns one error enum per module; Kotlin uses `kotlin-result` with sealed error types, Go
@@ -162,7 +164,6 @@ These are deliberate. They don't change the API, but they change what an operato
 | Runtime metrics | semconv `process_*` (Linux only) and `tokio_*`, from third-party OpenTelemetry instrumentation crates | Go runtime and Prometheus process collectors | JVM binders |
 | Postgres spans | one per repository function (`SELECT todo_list`), hand-instrumented: sqlx has no OpenTelemetry instrumentation | one per query (otelpgx) | one per query (R2DBC) |
 | Redis spans | one per session-store method, named for its command (`GET`, `SET`, `DEL`, `ZRANGE`) | one per command (redisotel) | one per command (Lettuce) |
-| Trace propagation to OpenFGA and Discord | none | both (instrumented HTTP client) | Discord only |
 | Log correlation | `request_id` and `trace_id` on the server span, inside each line's `spans` list | top-level `request_id`, `trace_id`, `span_id` | `trace_id` via the MDC appender |
 | `/health/ready` | Postgres, Redis and OpenFGA, cached 1 s; `{"status","details":{"postgres","redis","openfga"}}` | same checks and cache, the health library's body | Cohort: Postgres, Redis, OpenFGA, Cohort's body |
 | `/health/live` | `{"status":"up"}`, no checks | the health library's body, no checks | Cohort: thread deadlocks |
