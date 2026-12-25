@@ -8,3 +8,4 @@ pub mod idempotency;
 pub mod middleware;
 pub mod page;
 pub mod problem;
+pub mod server;

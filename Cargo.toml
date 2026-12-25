@@ -27,6 +27,9 @@ hex = "0.4"
 hmac = "0.13"
 # The request body limit.
 http-body-util = "0.1"
+# The HTTP server (src/http/server.rs): axum::serve has no timer, so no header-read timeout.
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["http1", "server", "server-graceful", "service", "tokio"] }
 # Durations in the configuration (`15s`). Without time zone support, which the service doesn't need.
 jiff = { version = "1", default-features = false, features = ["std"] }
 # OpenFGA over gRPC (tonic). No TLS features: enable `tls-rustls` to reach OpenFGA over https.
@@ -70,6 +73,8 @@ uuid = { version = "1", features = ["serde", "v4"] }
 libtest-mimic = "0.8"
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing", "trace"] }
 testcontainers = { version = "0.29", features = ["watchdog"] }
+# A paused clock, for the server's header timeout.
+tokio = { version = "1", features = ["test-util"] }
 testcontainers-modules = { version = "0.16", features = ["postgres"] }
 tower = { version = "0.5", features = ["util"] }
 

@@ -32,9 +32,9 @@ Each layer has its own error type:
   job](background-jobs.md) in the transaction that deletes the row, and the job deletes the tuples after the commit.
 - **Consistent pages.** A paged listing runs its count and page queries in `core::database::begin_read_snapshot`, a
   `REPEATABLE READ READ ONLY` transaction, so the total always agrees with the rows.
-- **Locks.** `get_for_update` reads a row with `FOR UPDATE`, waiting at most 5 seconds for the lock (`lock_timeout`). A
-  wait that times out is `RepositoryError::LockTimeout`, and the request a 500, rather than a request holding a pooled
-  connection indefinitely.
+- **Locks.** `get_for_update` reads a row with `FOR NO KEY UPDATE` ([Concurrency](concurrency.md#how-it-works)), waiting
+  at most 5 seconds for the lock (`lock_timeout`). A wait that times out is `RepositoryError::LockTimeout`, and the
+  request a 500, rather than a request holding a pooled connection indefinitely.
 
 ## Business rules
 

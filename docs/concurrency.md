@@ -26,8 +26,10 @@ a `version` column.
 
 ## How it works
 
-The service reads the row with `FOR UPDATE`, which locks it until the transaction ends. It compares the row's version
-with `If-Match`, applies the change through the domain model, and writes it with
+The service reads the row with `FOR NO KEY UPDATE`, which locks it against other changes until the transaction ends.
+It doesn't wait on a todo being created in a list: that insert's foreign key check locks the list with `FOR KEY
+SHARE`, which `FOR UPDATE` would wait for. It compares the row's version with `If-Match`, applies the change through
+the domain model, and writes it with
 `UPDATE ... SET version = version + 1 WHERE id = $1 AND version = $2`.
 
 The lock keeps the version from changing between the check and the write. The version in the `WHERE` is a safety net: a

@@ -32,7 +32,7 @@ api/                  todo-api crate: code generated from the spec (never edit a
   openapi/todo.yaml   the bundled spec, built from contracts/
 src/                  the service
   app.rs              the router, its middleware, and startup wiring
-  http/               Problem Details, request ids, access log, rejection rewrite, paging parameters
+  http/               the server, Problem Details, request ids, access log, rejection rewrite, paging parameters
   authn/              sessions, signed cookies, Discord OAuth, /login /callback /sessions, POST /logout
   telemetry/          logs, traces and metrics setup, the server span and HTTP metrics, /health/* and /metrics
   core/               shared building blocks: connection pool, paging, repository and service errors,

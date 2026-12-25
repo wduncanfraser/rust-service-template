@@ -1,13 +1,12 @@
 //! Runs the Todo API server.
 
-use std::future::IntoFuture;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::process::ExitCode;
 
 use rust_service_template::app::{self, AppState};
 use rust_service_template::config::Config;
 use rust_service_template::core::error::ErrorChain;
-use rust_service_template::http::middleware;
+use rust_service_template::http::{middleware, server};
 use rust_service_template::telemetry::{self, Telemetry};
 
 #[tokio::main]
@@ -50,11 +49,9 @@ async fn run(config: &Config, telemetry: &Telemetry) -> Result<(), Box<dyn std::
     let workers = state.jobs.start();
 
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let server = axum::serve(listener, app::router(state))
-        .with_graceful_shutdown(async {
-            let _ = stopped.await;
-        })
-        .into_future();
+    let server = server::serve(listener, app::router(state), async {
+        let _ = stopped.await;
+    });
     let mut server = std::pin::pin!(server);
 
     tokio::select! {
