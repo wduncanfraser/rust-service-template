@@ -33,10 +33,11 @@ Or `docker compose up` for the full stack. App on `http://localhost:8080`, API u
 
 ## Relationship to the other templates
 
-This template serves the same API on the same DB schema as ktor-koin-template and go-service-template.
-`docs/kotlin-parity.md` lists what is shared and the deliberate differences. Keep shared files byte-identical. If you
-change behavior covered there, update that file. Comparisons with the other templates belong only in that file: the
-README, the other `docs/` files and code comments describe this template on its own.
+This template serves the same API on the same DB schema as ktor-koin-template and go-service-template. The
+[templates](https://github.com/wduncanfraser/templates) repository's `docs/backends.md` lists what is shared and the
+deliberate differences, and its drift check reports shared files that differ. Keep shared files byte-identical. If you
+change behavior covered there, update that doc too. Comparisons with the other templates belong only in that doc: the
+README, `docs/` and code comments describe this template on its own.
 
 ## Architecture
 
