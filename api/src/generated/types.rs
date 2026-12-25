@@ -118,7 +118,7 @@ pub struct TodoResponse {
     pub updated_at: UpdatedAt,
     pub version: Version,
 }
-///The unique identifier of the Todo list.
+///The unique identifier of the Todo.
 pub type TodoId = String;
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ListTodoListsResponse {
@@ -145,7 +145,7 @@ pub struct TodoListResponse {
 pub type Version = i64;
 ///Date and time which updates automatically when the resource is updated.
 pub type UpdatedAt = chrono::DateTime<chrono::Utc>;
-///The unique identifier of the Todo.
+///The unique identifier of the Todo list.
 pub type TodoListId = String;
 ///An optional description of the Todo list.
 pub type TodoListDescription = String;

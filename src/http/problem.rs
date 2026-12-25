@@ -339,9 +339,9 @@ pub fn todo_not_found(id: &dyn std::fmt::Display) -> String {
 /// The length of the hyphenated UUID form (8-4-4-4-12), the only one a path id may take.
 const CANONICAL_UUID_LENGTH: usize = 36;
 
-/// Parses a path id. Only the canonical hyphenated form (any case) is accepted, so each resource has one URL;
-/// the braced, URN and unhyphenated forms `Uuid::parse_str` also takes are refused. A malformed id can't name
-/// an existing resource, so it's the caller's 404, not a 400.
+/// Parses a path id. Only the canonical hyphenated form (any case) is accepted: the braced, URN and unhyphenated
+/// forms `Uuid::parse_str` also takes are refused. A malformed id can't name an existing resource, so it's the
+/// caller's 404, not a 400.
 ///
 /// # Errors
 ///

@@ -100,7 +100,7 @@ Environment variables; unset ones take the defaults.
 |---|---|---|
 | `SERVER_PORT` | `8080` | Listen port |
 | `SERVER_MAX_BODY_BYTES` | `1048576` (1 MiB) | Largest API request body, at most 64 MiB; a larger one is a 413 |
-| `SERVER_SHUTDOWN_TIMEOUT` | `15s` | How long in-flight requests may finish after SIGTERM or Ctrl-C (`90s`, `1m 30s`, `PT90S`) |
+| `SERVER_SHUTDOWN_TIMEOUT` | `15s` | How long in-flight requests and running jobs may finish after SIGTERM or Ctrl-C (`90s`, `1m 30s`, `PT90S`) |
 | `DATABASE_URL` | `postgres://localhost:5432/todo?sslmode=disable` | Postgres URL, without credentials |
 | `DATABASE_USER` | `todo` | Database role |
 | `DATABASE_PASSWORD` | `todo` | Its password (never logged) |

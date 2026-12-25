@@ -461,11 +461,11 @@ components:
             $ref: '#/components/schemas/ErrorItem'
     TodoId:
       type: string
-      description: The unique identifier of the Todo list.
+      description: The unique identifier of the Todo.
       example: 00000000-0000-0000-0000-000000000000
     TodoListId:
       type: string
-      description: The unique identifier of the Todo.
+      description: The unique identifier of the Todo list.
       example: 00000000-0000-0000-0000-000000000000
     TodoName:
       type: string
