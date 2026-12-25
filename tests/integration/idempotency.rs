@@ -133,11 +133,19 @@ async fn keys_are_scoped_to_their_user(cx: TestContext) {
 
 async fn failed_request_is_not_remembered(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
-    let list_id = id(&post(&client, LISTS, GROCERIES, None).await);
-    let missing = todos_path(&Uuid::new_v4().to_string());
+    let gone = id(&post(&client, LISTS, GROCERIES, None).await);
+    let list_id = id(&post(&client, LISTS, r#"{"name":"Hardware"}"#, None).await);
+    // Only the row: its tuples stay, so the permission check passes, the key is claimed, and the insert fails.
+    sqlx::query("DELETE FROM todo_list WHERE id = $1")
+        .bind(Uuid::parse_str(&gone).expect("id"))
+        .execute(&cx.pool)
+        .await
+        .expect("delete");
 
-    let failed = post(&client, &missing, r#"{"name":"Milk"}"#, Some("key-1")).await;
+    let failed = post(&client, &todos_path(&gone), r#"{"name":"Milk"}"#, Some("key-1")).await;
     assert_eq!(failed.status, 404, "{failed:?}");
+    assert_eq!(count(&cx, "idempotency_key").await, 0);
+    // A remembered key would make this, another path, a reused key.
     id(&post(&client, &todos_path(&list_id), r#"{"name":"Milk"}"#, Some("key-1")).await);
     assert_eq!(count(&cx, "todo").await, 1);
 }
