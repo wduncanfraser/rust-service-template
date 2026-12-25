@@ -30,13 +30,13 @@ pub struct Key {
     pub fingerprint: String,
 }
 
-/// The hex SHA-256 of `METHOD path\nbody`: the request path without its query string, and the body's bytes as sent.
-/// A retry must match it byte for byte, so the same body re-encoded (other whitespace, other member order) is a
-/// different request.
+/// The hex SHA-256 of `METHOD path\nbody`: the request path without its query string, in lower case (an id may be
+/// spelled in either), and the body's bytes as sent. A retry must match it byte for byte, so the same body re-encoded
+/// (other whitespace, other member order) is a different request.
 #[must_use]
 pub fn fingerprint(method: &str, path: &str, body: &[u8]) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(format!("{method} {path}\n").as_bytes());
+    hasher.update(format!("{method} {}\n", path.to_lowercase()).as_bytes());
     hasher.update(body);
     hex::encode(hasher.finalize())
 }
@@ -196,6 +196,23 @@ mod tests {
         assert_eq!(
             fingerprint("POST", "/api/v1/todo-lists", br#"{"name":"Groceries"}"#),
             "2cc696d6f2806d308e48e21842afcdfbac5cd80338b5484bc7e5b8aaaf9a959a"
+        );
+    }
+
+    #[test]
+    fn the_ids_case_doesnt_change_the_fingerprint() {
+        let body = br#"{"name":"Cook dinner"}"#;
+        assert_eq!(
+            fingerprint(
+                "POST",
+                "/api/v1/todo-lists/a1b2c3d4-0000-4000-8000-00000000000f/todos",
+                body
+            ),
+            fingerprint(
+                "POST",
+                "/api/v1/todo-lists/A1B2C3D4-0000-4000-8000-00000000000F/todos",
+                body
+            )
         );
     }
 

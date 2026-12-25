@@ -29,8 +29,8 @@ add it to.
 
 ## How it works
 
-- **Fingerprint.** Each request is identified by a fingerprint: the SHA-256 hash of its method, path and body bytes. A
-  key stored with a different fingerprint is a reused key.
+- **Fingerprint.** Each request is identified by a fingerprint: the SHA-256 hash of its method, its path (in lower case,
+  since an id may be spelled in either) and its body bytes. A key stored with a different fingerprint is a reused key.
 - **Same transaction.** The key is stored in the create's own transaction (`core::idempotency`), so the key and the
   resource are saved together or not at all.
 - **In a service.** A service makes a create idempotent by running it through `Idempotency::run` inside its transaction,

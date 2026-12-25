@@ -22,7 +22,13 @@ pub fn parse_if_match(header: Option<&str>) -> Option<VersionPrecondition> {
             .split(',')
             .map(str::trim)
             .filter(|tag| !tag.starts_with("W/"))
-            .filter_map(|tag| tag.trim_matches('"').parse().ok())
+            // Strong comparison is of the whole tag, so `"01"` isn't version 1's `"1"`.
+            .filter_map(|tag| {
+                tag.trim_matches('"')
+                    .parse()
+                    .ok()
+                    .filter(|&version| etag(version) == tag)
+            })
             .collect(),
     ))
 }
@@ -59,6 +65,14 @@ mod tests {
         assert_eq!(
             parse_if_match(Some(r#"W/"3", "4""#)),
             Some(VersionPrecondition::OneOf(vec![4]))
+        );
+    }
+
+    #[test]
+    fn comparison_is_of_the_whole_tag_so_another_spelling_of_the_version_never_matches() {
+        assert_eq!(
+            parse_if_match(Some(r#""01", "+1", "-0""#)),
+            Some(VersionPrecondition::OneOf(vec![]))
         );
     }
 
