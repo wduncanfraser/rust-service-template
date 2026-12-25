@@ -20,7 +20,8 @@ pub enum SessionStoreError {
 /// Each method is one client span, named for its main command, with `db.system.name = "redis"`.
 ///
 /// Each session is stored at `session:<id>`, expiring with its token, and indexed per user in the sorted set
-/// `user:<user-id>:sessions`, scored by expiry in epoch milliseconds, so a user's live sessions can be listed.
+/// `user:<user-id>:sessions`, scored by expiry in epoch milliseconds, so a user's live sessions can be listed. The
+/// index expires with the user's last session, so it doesn't outlive them.
 #[derive(Clone)]
 pub struct SessionStore {
     connection: ConnectionManager,
@@ -38,7 +39,9 @@ impl SessionStore {
         Self { connection }
     }
 
-    /// Stores the session under `id` and indexes it against its user.
+    /// Stores the session under `id` and indexes it against its user. The write also drops expired entries from the
+    /// user's index, and moves the index's expiry to the session's if that's later: `NX` sets it on an index with no
+    /// expiry, `GT` only ever extends it, so a session that ends sooner never shortens it.
     ///
     /// # Errors
     ///
@@ -53,6 +56,8 @@ impl SessionStore {
         let expires_at = u64::try_from(session.expiration.timestamp()).unwrap_or(0);
         #[allow(clippy::cast_precision_loss)] // epoch milliseconds fit an f64 exactly until the year 287396
         let score = session.expiration.timestamp_millis() as f64;
+        let index = user_sessions_key(&session.user_id);
+        let index_expires_at = session.expiration.timestamp_millis();
         redis::pipe()
             .atomic()
             .set_options(
@@ -61,7 +66,19 @@ impl SessionStore {
                 redis::SetOptions::default().with_expiration(redis::SetExpiry::EXAT(expires_at)),
             )
             .ignore()
-            .zadd(user_sessions_key(&session.user_id), id, score)
+            .zrembyscore(&index, "-inf", Utc::now().timestamp_millis())
+            .ignore()
+            .zadd(&index, id, score)
+            .ignore()
+            .cmd("PEXPIREAT")
+            .arg(&index)
+            .arg(index_expires_at)
+            .arg("NX")
+            .ignore()
+            .cmd("PEXPIREAT")
+            .arg(&index)
+            .arg(index_expires_at)
+            .arg("GT")
             .ignore()
             .query_async::<()>(&mut self.connection.clone())
             .await?;
