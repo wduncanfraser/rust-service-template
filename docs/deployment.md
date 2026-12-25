@@ -60,7 +60,8 @@ migrating.
   bounded by `DATABASE_ACQUIRETIMEOUT`, and each statement by `DATABASE_STATEMENTTIMEOUT`
   ([Configuration](../README.md#configuration)).
 - **Other dependencies.** A Valkey command waits at most 2 seconds, and a call to OpenFGA or Discord at most 10 seconds.
-  Connecting to any of them waits at most 5 seconds.
+  Connecting to any of them waits at most 5 seconds. OpenFGA calls aren't retried: a failed call fails the request, and
+  a job retries through the queue.
 - **Long statements.** A statement that's long by design, such as a backfill run as a job, raises its own limit inside
   its transaction (`SET LOCAL statement_timeout = '10min'`) instead of loosening the default for every request.
 

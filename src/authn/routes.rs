@@ -12,8 +12,9 @@ use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use tracing::Instrument as _;
 
-use super::discord::DiscordProvider;
+use super::discord::{DiscordProvider, OAuthError};
 use super::session::{Signer, UserSession, random_token};
 use super::store::{SessionStore, SessionStoreError};
 use crate::config;
@@ -32,6 +33,19 @@ tokio::task_local! {
 #[must_use]
 pub fn current_user() -> Option<String> {
     CURRENT_USER.try_with(Clone::clone).ok()
+}
+
+/// Why a session refresh didn't complete: the provider didn't refresh it, or the refreshed session couldn't be stored.
+#[derive(Debug)]
+enum RefreshError {
+    Provider(OAuthError),
+    Store(SessionStoreError),
+}
+
+impl From<OAuthError> for RefreshError {
+    fn from(error: OAuthError) -> Self {
+        Self::Provider(error)
+    }
 }
 
 /// Owns the session cookie: serves the sign-in routes and checks sessions on protected ones.
@@ -107,30 +121,58 @@ impl Authenticator {
             // It can't be refreshed, but it's valid until it expires.
             return Ok((session.expiration > now).then_some((id, session, false)));
         }
-        let refreshed = match self.inner.provider.refresh(&session).await {
+        // The refresh and the write run in their own task, so a request dropped in between (the client went away)
+        // doesn't drop them: Discord may already have replaced the refresh token, and only the stored session has the
+        // new one.
+        let this = self.clone();
+        let (task_id, task_session) = (id.clone(), session.clone());
+        let refreshed = tokio::spawn(
+            async move {
+                let refreshed = this.inner.provider.refresh(&task_session).await?;
+                this.inner
+                    .store
+                    .write(&task_id, &refreshed)
+                    .await
+                    .map_err(RefreshError::Store)?;
+                Ok::<_, RefreshError>(refreshed)
+            }
+            .in_current_span(),
+        )
+        .await
+        .expect("the refresh task doesn't panic");
+        let refreshed = match refreshed {
             Ok(refreshed) => refreshed,
-            Err(error) if error.is_unavailable() => {
-                tracing::warn!(
-                    user_id = session.user_id,
-                    error = %ErrorChain(&error),
-                    "token refresh failed, Discord unavailable: keeping the session"
-                );
-                return Ok(Some((id, session, false)));
-            }
-            Err(error) => {
-                if let Some(stored) = self.refreshed_elsewhere(&id, &session).await? {
-                    return Ok(Some((id, stored, true)));
-                }
-                tracing::warn!(
-                    user_id = session.user_id,
-                    error = %ErrorChain(&error),
-                    "token refresh failed, re-authentication required"
-                );
-                return Ok(None);
-            }
+            Err(RefreshError::Store(error)) => return Err(error),
+            Err(RefreshError::Provider(error)) => return self.after_failed_refresh(id, session, error).await,
         };
-        self.inner.store.write(&id, &refreshed).await?;
         Ok(Some((id, refreshed, true)))
+    }
+
+    /// Handles a refresh the provider didn't complete: keeps the session if Discord is unavailable, and otherwise
+    /// uses a refresh another request stored, or signs the user out.
+    async fn after_failed_refresh(
+        &self,
+        id: String,
+        session: UserSession,
+        error: OAuthError,
+    ) -> Result<Option<(String, UserSession, bool)>, SessionStoreError> {
+        if error.is_unavailable() {
+            tracing::warn!(
+                user_id = session.user_id,
+                error = %ErrorChain(&error),
+                "token refresh failed, Discord unavailable: keeping the session"
+            );
+            return Ok(Some((id, session, false)));
+        }
+        if let Some(stored) = self.refreshed_elsewhere(&id, &session).await? {
+            return Ok(Some((id, stored, true)));
+        }
+        tracing::warn!(
+            user_id = session.user_id,
+            error = %ErrorChain(&error),
+            "token refresh failed, re-authentication required"
+        );
+        Ok(None)
     }
 
     /// The session stored under `id`, if another request refreshed it since `session` was read: its refresh token

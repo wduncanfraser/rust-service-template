@@ -1,5 +1,7 @@
 //! `/login`, `/callback`, `/logout`, `/sessions` and session refresh, against a stand-in for Discord.
 
+use std::time::Duration;
+
 use chrono::{DateTime, TimeDelta, Utc};
 use redis::AsyncCommands;
 use rust_service_template::authn::UserSession;
@@ -10,7 +12,7 @@ use axum::http::Method;
 
 use crate::http_support::{
     COOKIE_NAME, DISCORD_USER, GOOD_CODE, GOOD_REFRESH_TOKEN, IDENTITY_OUTAGE_CODE, REFRESH_OUTAGE_TOKEN,
-    TOKEN_OUTAGE_CODE, session_cookie, signed_cookie,
+    REFRESH_RATE_LIMITED_TOKEN, TOKEN_OUTAGE_CODE, TOKEN_RATE_LIMITED_CODE, session_cookie, signed_cookie,
 };
 use crate::support::{Test, TestContext, tests, user};
 
@@ -31,6 +33,8 @@ pub fn tests() -> Vec<Test> {
         failed_refresh_requires_signing_in_again,
         session_without_a_refresh_token_is_used_until_it_expires,
         refresh_that_cannot_reach_discord_keeps_the_session,
+        rate_limited_refresh_keeps_the_session,
+        refresh_finishes_when_the_request_is_dropped,
         refresh_refused_after_another_request_refreshed_keeps_the_session,
         session_index_expires_with_the_last_session,
     )
@@ -102,7 +106,8 @@ async fn callback_rejects_a_denied_consent(cx: TestContext) {
 }
 
 async fn callback_is_502_when_the_provider_fails(cx: TestContext) {
-    for code in [TOKEN_OUTAGE_CODE, IDENTITY_OUTAGE_CODE] {
+    // A 429 is Discord being unavailable, not refusing the code.
+    for code in [TOKEN_OUTAGE_CODE, TOKEN_RATE_LIMITED_CODE, IDENTITY_OUTAGE_CODE] {
         let response = cx
             .anonymous()
             .with_cookie("oauth_state=s")
@@ -253,6 +258,61 @@ async fn refresh_that_cannot_reach_discord_keeps_the_session(cx: TestContext) {
     assert!(
         response.set_cookie(COOKIE_NAME).is_none(),
         "not refreshed, so not re-issued: {response:?}"
+    );
+}
+
+/// A 429 is Discord being unavailable, not refusing the refresh token: the session is kept.
+async fn rate_limited_refresh_keeps_the_session(cx: TestContext) {
+    let cookie = session_cookie(
+        &cx.sessions(),
+        &user(),
+        TimeDelta::hours(2),
+        Some(REFRESH_RATE_LIMITED_TOKEN),
+    )
+    .await;
+    let response = cx.anonymous().with_cookie(cookie).get("/api/v1/todo-lists").await;
+    assert_eq!(response.status, 200, "{response:?}");
+    assert!(
+        response.set_cookie(COOKIE_NAME).is_none(),
+        "not refreshed, so not re-issued: {response:?}"
+    );
+}
+
+/// Discord may already have replaced the refresh token when the client goes away, so the refresh still stores it.
+async fn refresh_finishes_when_the_request_is_dropped(cx: TestContext) {
+    let store = cx.sessions();
+    let id = Uuid::new_v4().simple().to_string();
+    let token = format!("dropped-{id}");
+    let held = cx.held_refreshes.hold_then_grant(&token);
+    store
+        .write(&id, &session(&user(), &token, Utc::now() + TimeDelta::hours(2)))
+        .await
+        .expect("store session");
+    let client = cx.anonymous().with_cookie(signed_cookie(&id));
+    let request = tokio::spawn(async move { client.get("/api/v1/todo-lists").await });
+
+    held.wait().await; // the refresh has reached Discord
+    request.abort(); // the client goes away
+    assert!(
+        request.await.is_err_and(|error| error.is_cancelled()),
+        "the request was dropped"
+    );
+    // Discord answers, unless the refresh was dropped with the request.
+    let _ = tokio::time::timeout(Duration::from_secs(5), held.wait()).await;
+
+    let mut stored = None;
+    for _ in 0..50 {
+        stored = store.read(&id).await.expect("read");
+        if stored.as_ref().and_then(|s| s.refresh_token.as_deref()) == Some("discord-refresh") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let refresh_token = stored.and_then(|s| s.refresh_token);
+    assert_eq!(
+        refresh_token.as_deref(),
+        Some("discord-refresh"),
+        "the refreshed session is stored"
     );
 }
 

@@ -31,6 +31,10 @@ pub const IDENTITY_OUTAGE_CODE: &str = "identity-outage";
 pub const GOOD_REFRESH_TOKEN: &str = "good-refresh";
 /// The stand-in's token endpoint fails with a 503 for this refresh token.
 pub const REFRESH_OUTAGE_TOKEN: &str = "refresh-outage";
+/// The stand-in's token endpoint rate-limits this authorization code with a 429.
+pub const TOKEN_RATE_LIMITED_CODE: &str = "token-rate-limited";
+/// The stand-in's token endpoint rate-limits this refresh token with a 429.
+pub const REFRESH_RATE_LIMITED_TOKEN: &str = "refresh-rate-limited";
 /// The user the stand-in signs in.
 pub const DISCORD_USER: &str = "discord-user";
 
@@ -186,24 +190,37 @@ pub fn signed_cookie(id: &str) -> String {
     format!("{COOKIE_NAME}={}", signer.sign(id))
 }
 
-/// Refresh tokens the Discord stand-in holds, then refuses, as a provider refuses a refresh token another request has
-/// just used. While it holds one, a test can change the stored session, as that other request would.
+/// Refresh tokens the Discord stand-in holds, then refuses or grants. Refused, it's a provider refusing a refresh token
+/// another request has just used: while it holds one, a test can change the stored session, as that other request
+/// would. Granted, a test can drop the request while Discord is answering.
 #[derive(Clone, Default)]
-pub struct HeldRefreshes(Arc<Mutex<HashMap<String, Arc<Barrier>>>>);
+pub struct HeldRefreshes(Arc<Mutex<HashMap<String, HeldRefresh>>>);
+
+/// A held refresh's barrier, and whether the stand-in grants it.
+type HeldRefresh = (Arc<Barrier>, bool);
 
 impl HeldRefreshes {
     /// Holds the next refresh with `token`. Wait on the returned barrier once for the refresh to arrive, and again to
     /// let the stand-in refuse it.
     pub fn hold(&self, token: &str) -> Arc<Barrier> {
+        self.insert(token, false)
+    }
+
+    /// Like [`Self::hold`], but the stand-in then grants the refresh, with the refresh token `discord-refresh`.
+    pub fn hold_then_grant(&self, token: &str) -> Arc<Barrier> {
+        self.insert(token, true)
+    }
+
+    fn insert(&self, token: &str, grant: bool) -> Arc<Barrier> {
         let barrier = Arc::new(Barrier::new(2));
         self.0
             .lock()
             .expect("held refreshes")
-            .insert(token.to_owned(), Arc::clone(&barrier));
+            .insert(token.to_owned(), (Arc::clone(&barrier), grant));
         barrier
     }
 
-    fn take(&self, token: &str) -> Option<Arc<Barrier>> {
+    fn take(&self, token: &str) -> Option<HeldRefresh> {
         self.0.lock().expect("held refreshes").remove(token)
     }
 }
@@ -215,12 +232,16 @@ pub async fn start_discord() -> (DiscordEndpoints, HeldRefreshes) {
         Form(form): Form<Vec<(String, String)>>,
     ) -> (StatusCode, axum::Json<Value>) {
         let field = |name: &str| form.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+        let mut granted = false;
         if field("grant_type") == Some("refresh_token")
-            && let Some(barrier) = field("refresh_token").and_then(|token| held.take(token))
+            && let Some((barrier, grant)) = field("refresh_token").and_then(|token| held.take(token))
         {
             barrier.wait().await;
             barrier.wait().await;
-            return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid_grant"})));
+            if !grant {
+                return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid_grant"})));
+            }
+            granted = true;
         }
         let client_ok = field("client_id") == Some("test-client") && field("client_secret") == Some("test-secret");
         let access_token = match (field("grant_type"), field("code"), field("refresh_token")) {
@@ -228,12 +249,20 @@ pub async fn start_discord() -> (DiscordEndpoints, HeldRefreshes) {
             | (Some("refresh_token"), _, Some(REFRESH_OUTAGE_TOKEN)) => {
                 return (StatusCode::SERVICE_UNAVAILABLE, axum::Json(Value::Null));
             }
+            (Some("authorization_code"), Some(TOKEN_RATE_LIMITED_CODE), _)
+            | (Some("refresh_token"), _, Some(REFRESH_RATE_LIMITED_TOKEN)) => {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    axum::Json(json!({"message": "You are being rate limited."})),
+                );
+            }
             (Some("authorization_code"), Some(GOOD_CODE), _) | (Some("refresh_token"), _, Some(GOOD_REFRESH_TOKEN))
                 if client_ok =>
             {
                 "discord-access"
             }
             (Some("authorization_code"), Some(IDENTITY_OUTAGE_CODE), _) if client_ok => "identity-outage-access",
+            (Some("refresh_token"), _, _) if granted && client_ok => "discord-access",
             _ => return (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid_grant"}))),
         };
         let response = json!({"access_token": access_token, "refresh_token": "discord-refresh", "expires_in": 604_800});
