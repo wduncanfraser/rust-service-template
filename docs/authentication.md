@@ -12,8 +12,9 @@ Valkey, through redis-rs. The browser holds only the session's id, in a signed c
   where another site signs the user in to an account of its choosing. It then exchanges the code for tokens, looks the
   user up, stores the session, sets the session cookie, and redirects to `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL`.
 - **Single-use state.** `/callback` clears the `oauth_state` cookie whatever the outcome.
-- **Failures.** A mismatched `state`, denied consent (an `error` and no `code`) or a code Discord rejects is a 401, not
-  a new login. If Discord can't be reached or fails, it's a 502.
+- **Failures.** A mismatched `state`, denied consent (an `error` and no `code`) or a code Discord rejects (a 400 or 401
+  answer) is a 401, not a new login. If Discord can't be reached, or answers with anything else (a 429 included), it's a
+  502.
 
 ## Sessions
 
@@ -26,9 +27,11 @@ Valkey, through redis-rs. The browser holds only the session's id, in a signed c
 - **Lifetime.** A session expires with the user's Discord token. The cookie's `Max-Age` runs until the session expires,
   and it's re-sent with the new expiry after a refresh.
 - **Refresh.** Within a day of expiry, the next request refreshes the tokens with Discord and re-sends the cookie. If
-  Discord refuses the refresh, the request is a 401 and the user signs in again. A session with no refresh token is
-  used until it expires, then the user signs in again. If Discord can't be reached, the session is still valid: the
-  request goes ahead with it, and the next one tries the refresh again.
+  Discord refuses the refresh (a 400 or 401 answer), the request is a 401 and the user signs in again. A session with no
+  refresh token is used until it expires, then the user signs in again. If Discord can't be reached, or answers with
+  anything else (a 429 included), the session is still valid: the request goes ahead with it, and the next one tries the
+  refresh again. A refresh that has started finishes even if the request is cancelled: Discord may already have replaced
+  the refresh token.
 - **Several requests at once.** A page often sends several requests together, and each one refreshes a session close
   to expiry. A provider that accepts a refresh token only once refuses all but the first. So after a refusal, the
   session is read again: if another request has already refreshed it, the request uses that session instead of
