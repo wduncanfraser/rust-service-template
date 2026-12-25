@@ -56,10 +56,10 @@ pub struct Idempotency {
 /// Browser origins allowed to call the API.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cors {
-    /// `CORS_ALLOWEDHOSTS`: comma-separated `host[:port]` values; both the `http` and `https` origin of each is
-    /// allowed, with credentials (the session cookie). A wildcard is refused. Unset by default: no origin is
+    /// `CORS_ALLOWEDORIGINS`: comma-separated `scheme://host[:port]` values, each allowed with credentials (the
+    /// session cookie). Anything else, such as a wildcard or a path, is refused. Unset by default: no origin is
     /// allowed, which is what a service no browser calls wants.
-    pub allowed_hosts: Vec<String>,
+    pub allowed_origins: Vec<String>,
 }
 
 /// Sessions and the OAuth provider.
@@ -239,17 +239,19 @@ impl Config {
                 })?,
             },
             cors: Cors {
-                allowed_hosts: var(&lookup, "CORS_ALLOWEDHOSTS", "", |v| {
-                    let hosts: Vec<String> = v
+                allowed_origins: var(&lookup, "CORS_ALLOWEDORIGINS", "", |v| {
+                    let origins: Vec<String> = v
                         .split(',')
                         .map(str::trim)
-                        .filter(|host| !host.is_empty())
+                        .filter(|origin| !origin.is_empty())
                         .map(str::to_owned)
                         .collect();
-                    if hosts.iter().any(|host| host.contains('*')) {
-                        Err("must name each host, not a wildcard".to_owned())
+                    if let Some(bad) = origins.iter().find(|origin| !is_origin(origin)) {
+                        Err(format!(
+                            "must list origins such as https://app.example.com (no wildcard or path), got {bad:?}"
+                        ))
                     } else {
-                        Ok(hosts)
+                        Ok(origins)
                     }
                 })?,
             },
@@ -367,6 +369,18 @@ fn secret_var<T>(
     var(lookup, name, default, parse).map_err(|error| ConfigError { value: None, ..error })
 }
 
+/// Whether `value` is a scheme and a host, with an optional port: exactly what a browser sends as `Origin`.
+fn is_origin(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("https://").or_else(|| value.strip_prefix("http://")) else {
+        return false;
+    };
+    let (host, port) = rest.split_once(':').unwrap_or((rest, "1"));
+    !host.is_empty()
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && !port.is_empty()
+        && port.chars().all(|c| c.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,7 +416,7 @@ mod tests {
         assert_eq!(config.openfga.store_name, "todo");
         assert_eq!(config.openfga.store_id, None);
         assert!(
-            config.cors.allowed_hosts.is_empty(),
+            config.cors.allowed_origins.is_empty(),
             "no cross-origin browser access unless configured"
         );
         assert_eq!(config.authentication.session_cookie_name, "example-cookie-id");
@@ -518,16 +532,25 @@ mod tests {
     }
 
     #[test]
-    fn allowed_hosts_are_split_and_trimmed() {
-        let config = config(&[("CORS_ALLOWEDHOSTS", "a.example, b.example:8443,")]).expect("valid");
-        assert_eq!(config.cors.allowed_hosts, ["a.example", "b.example:8443"]);
+    fn allowed_origins_are_split_and_trimmed() {
+        let config = config(&[("CORS_ALLOWEDORIGINS", "https://a.example, http://b.example:8443,")]).expect("valid");
+        assert_eq!(
+            config.cors.allowed_origins,
+            ["https://a.example", "http://b.example:8443"]
+        );
     }
 
     #[test]
-    fn wildcard_hosts_are_refused() {
-        for value in ["*", "localhost:5173, *.example.com"] {
-            let error = config(&[("CORS_ALLOWEDHOSTS", value)]).expect_err(value);
-            assert!(error.to_string().starts_with("invalid CORS_ALLOWEDHOSTS"), "{error}");
+    fn anything_but_origins_is_refused() {
+        for value in [
+            "*",
+            "http://localhost:5173, https://*.example.com",
+            "localhost:5173",
+            "https://app.example.com/",
+            "https://app.example.com:",
+        ] {
+            let error = config(&[("CORS_ALLOWEDORIGINS", value)]).expect_err(value);
+            assert!(error.to_string().starts_with("invalid CORS_ALLOWEDORIGINS"), "{error}");
         }
     }
 
