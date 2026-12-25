@@ -175,4 +175,6 @@ the other members and the error items are described in [API](docs/api.md#errors)
 | [Deployment](docs/deployment.md) | The service and migrations images, health probes |
 | [Testing](docs/testing.md) | Unit, integration and load tests |
 | [Continuous integration](docs/ci.md) | The CI jobs, the merge queue, Dependabot and image pins |
-| [Kotlin parity](docs/kotlin-parity.md) | Files shared with ktor-koin-template, and the deliberate differences |
+
+It's one of a set of templates built on the same foundations; see
+[templates](https://github.com/wduncanfraser/templates).
