@@ -40,7 +40,8 @@ jobs:
       env:
         # A token (stored as a Dependabot secret) rather than the default GITHUB_TOKEN: a push
         # authenticated with GITHUB_TOKEN does not re-trigger the Delivery workflow, so the required PR
-        # checks would never re-run against the fixed-up commit. Needs contents: write on this repo.
+        # checks would never re-run against the fixed-up commit. Needs contents and workflows
+        # write on this repo (the synced tags include delivery.yml's).
         PUSH_TOKEN: ${{ secrets.DEPENDABOT_PUSH_TOKEN }}
         BRANCH: ${{ github.head_ref }}
       run: |
