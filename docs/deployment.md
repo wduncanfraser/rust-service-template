@@ -56,6 +56,8 @@ migrating.
   `startupProbe`, if you use one) at `/health/ready`.
 - **Why.** Liveness checks only the process. A Postgres, Redis or OpenFGA outage then takes replicas out of the load
   balancer instead of restarting them, which wouldn't bring the dependency back.
+- **Not public.** Probes reach the pod directly, so keep `/health/live` and `/health/ready` off the public ingress, like
+  [`/metrics`](#metrics). Their bodies say only which checks are up, but nothing outside the cluster needs them.
 - **Bounded waits.** Requests fail fast while Postgres is down, instead of queueing: a wait for a pool connection is
   bounded by `DATABASE_ACQUIRETIMEOUT`, and each statement by `DATABASE_STATEMENTTIMEOUT`
   ([Configuration](../README.md#configuration)).

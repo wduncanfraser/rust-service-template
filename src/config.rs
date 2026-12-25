@@ -100,10 +100,17 @@ pub struct Redis {
 }
 
 impl Redis {
-    /// The connection URL, password included.
-    #[must_use]
-    pub fn url(&self) -> String {
-        format!("redis://:{}@{}:{}", self.password.expose(), self.host, self.port)
+    /// What the client connects to, password included. The password is passed as it is, not in a URL, where a `/`,
+    /// `?` or `#` would end the address and a `%` escape would be decoded.
+    ///
+    /// # Errors
+    ///
+    /// Never in practice: the address is a host and port, with nothing to parse.
+    pub fn connection_info(&self) -> redis::RedisResult<redis::ConnectionInfo> {
+        use redis::IntoConnectionInfo as _;
+        Ok(redis::ConnectionAddr::Tcp(self.host.clone(), self.port)
+            .into_connection_info()?
+            .set_redis_settings(redis::RedisConnectionInfo::default().set_password(self.password.expose())))
     }
 }
 
@@ -420,7 +427,17 @@ mod tests {
             "no cross-origin browser access unless configured"
         );
         assert_eq!(config.authentication.session_cookie_name, "example-cookie-id");
-        assert_eq!(config.redis.url(), "redis://:valkey@localhost:6379");
+        let redis = config.redis.connection_info().expect("connection info");
+        assert_eq!(redis.addr(), &redis::ConnectionAddr::Tcp("localhost".to_owned(), 6379));
+        assert_eq!(redis.redis_settings().password(), Some("valkey"));
+    }
+
+    #[test]
+    fn the_redis_password_is_passed_as_it_is() {
+        let password = "a/b%41#c?d@e";
+        let config = config(&[("REDIS_PASSWORD", password)]).expect("valid");
+        let redis = config.redis.connection_info().expect("connection info");
+        assert_eq!(redis.redis_settings().password(), Some(password));
     }
 
     #[test]
