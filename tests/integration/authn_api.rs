@@ -1,13 +1,16 @@
 //! `/login`, `/callback`, `/logout`, `/sessions` and session refresh, against a stand-in for Discord.
 
-use chrono::TimeDelta;
+use chrono::{DateTime, TimeDelta, Utc};
+use redis::AsyncCommands;
+use rust_service_template::authn::UserSession;
 use serde_json::Value;
+use uuid::Uuid;
 
 use axum::http::Method;
 
 use crate::http_support::{
     COOKIE_NAME, DISCORD_USER, GOOD_CODE, GOOD_REFRESH_TOKEN, IDENTITY_OUTAGE_CODE, REFRESH_OUTAGE_TOKEN,
-    TOKEN_OUTAGE_CODE, session_cookie,
+    TOKEN_OUTAGE_CODE, session_cookie, signed_cookie,
 };
 use crate::support::{Test, TestContext, tests, user};
 
@@ -27,6 +30,8 @@ pub fn tests() -> Vec<Test> {
         sessions_near_expiry_are_refreshed,
         failed_refresh_requires_signing_in_again,
         refresh_that_cannot_reach_discord_keeps_the_session,
+        refresh_refused_after_another_request_refreshed_keeps_the_session,
+        session_index_expires_with_the_last_session,
     )
 }
 
@@ -239,4 +244,94 @@ async fn refresh_that_cannot_reach_discord_keeps_the_session(cx: TestContext) {
         response.set_cookie(COOKIE_NAME).is_none(),
         "not refreshed, so not re-issued: {response:?}"
     );
+}
+
+fn session(user: &str, refresh_token: &str, expiration: DateTime<Utc>) -> UserSession {
+    UserSession {
+        user_id: user.to_owned(),
+        access_token: "test-access".to_owned(),
+        refresh_token: Some(refresh_token.to_owned()),
+        expiration,
+    }
+}
+
+/// A page's requests all refresh a session close to expiry. When Discord refuses all but the first, the others use
+/// the session the first one stored, rather than signing the user out.
+async fn refresh_refused_after_another_request_refreshed_keeps_the_session(cx: TestContext) {
+    let store = cx.sessions();
+    let user = user();
+    let id = Uuid::new_v4().simple().to_string();
+    let used_token = format!("used-{id}");
+    let held = cx.held_refreshes.hold(&used_token);
+    store
+        .write(&id, &session(&user, &used_token, Utc::now() + TimeDelta::hours(2)))
+        .await
+        .expect("store session");
+    let client = cx.anonymous().with_cookie(signed_cookie(&id));
+    let request = tokio::spawn(async move { client.get("/api/v1/todo-lists").await });
+
+    held.wait().await; // the refresh has reached Discord
+    let rotated = session(&user, "rotated", Utc::now() + TimeDelta::days(7));
+    store
+        .write(&id, &rotated)
+        .await
+        .expect("the other request stores its refresh");
+    held.wait().await; // Discord refuses the used token
+
+    let response = request.await.expect("request");
+    assert_eq!(response.status, 200, "{response:?}");
+    assert!(
+        response.set_cookie(COOKIE_NAME).is_some(),
+        "cookie re-issued: {response:?}"
+    );
+    let stored = store.read(&id).await.expect("read").expect("still stored");
+    assert!(stored == rotated, "the other request's session is kept");
+}
+
+/// The user's session index expires with their last session, and a write prunes entries that have expired.
+async fn session_index_expires_with_the_last_session(cx: TestContext) {
+    let store = cx.sessions();
+    let user = user();
+    let key = format!("user:{user}:sessions");
+    let mut redis = cx.redis();
+    let () = redis
+        .zadd(&key, "expired", (Utc::now() - TimeDelta::hours(1)).timestamp_millis())
+        .await
+        .expect("an expired entry");
+
+    let mut write = async |expiration: DateTime<Utc>| {
+        let id = Uuid::new_v4().simple().to_string();
+        store
+            .write(&id, &session(&user, "refresh", expiration))
+            .await
+            .expect("store session");
+        let expires_at: i64 = redis::cmd("PEXPIRETIME")
+            .arg(&key)
+            .query_async(&mut redis)
+            .await
+            .expect("PEXPIRETIME");
+        expires_at
+    };
+    let first = Utc::now() + TimeDelta::days(2);
+    let later = Utc::now() + TimeDelta::days(5);
+    let sooner = Utc::now() + TimeDelta::days(1);
+    assert_eq!(
+        write(first).await,
+        first.timestamp_millis(),
+        "expires with the only session"
+    );
+    assert_eq!(
+        write(later).await,
+        later.timestamp_millis(),
+        "a later session extends it"
+    );
+    assert_eq!(
+        write(sooner).await,
+        later.timestamp_millis(),
+        "a sooner one doesn't shorten it"
+    );
+
+    let members: Vec<String> = cx.redis().zrange(&key, 0, -1).await.expect("ZRANGE");
+    assert_eq!(members.len(), 3, "{members:?}");
+    assert!(!members.contains(&"expired".to_owned()), "the expired entry is pruned");
 }

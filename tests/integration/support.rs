@@ -61,11 +61,18 @@ pub struct TestContext {
     openfga: OpenFgaAuthorizationService,
     redis: ConnectionManager,
     discord: DiscordEndpoints,
+    /// Refreshes the Discord stand-in holds, then refuses.
+    pub held_refreshes: crate::http_support::HeldRefreshes,
 }
 
 impl TestContext {
     pub fn sessions(&self) -> SessionStore {
         SessionStore::new(self.redis.clone())
+    }
+
+    /// A connection to the shared Redis, to inspect what the session store wrote.
+    pub fn redis(&self) -> ConnectionManager {
+        self.redis.clone()
     }
 
     /// The whole application router, on this context's dependencies.
@@ -189,6 +196,7 @@ pub struct TestEnv {
     valkey_container: ContainerAsync<GenericImage>,
     redis: ConnectionManager,
     discord: DiscordEndpoints,
+    held_refreshes: crate::http_support::HeldRefreshes,
     admin: PgPool,
     host: String,
     port: u16,
@@ -204,7 +212,12 @@ impl TestEnv {
     /// for Discord's OAuth endpoints.
     pub async fn start() -> Self {
         let network = format!("rst-it-{}", Uuid::new_v4().simple());
-        let ((postgres, admin, host, port), (openfga_container, openfga), (valkey_container, redis), discord) = tokio::join!(
+        let (
+            (postgres, admin, host, port),
+            (openfga_container, openfga),
+            (valkey_container, redis),
+            (discord, held_refreshes),
+        ) = tokio::join!(
             start_postgres(&network),
             start_openfga(&network),
             start_valkey(),
@@ -216,6 +229,7 @@ impl TestEnv {
             valkey_container,
             redis,
             discord,
+            held_refreshes,
             admin,
             host,
             port,
@@ -246,6 +260,7 @@ impl TestEnv {
             openfga: self.openfga.clone(),
             redis: self.redis.clone(),
             discord: self.discord.clone(),
+            held_refreshes: self.held_refreshes.clone(),
         }
     }
 
