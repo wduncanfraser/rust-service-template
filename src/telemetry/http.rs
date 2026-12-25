@@ -49,13 +49,41 @@ pub fn inject_current_context(injector: &mut dyn Injector) {
     PROPAGATOR.inject_context(&tracing::Span::current().context(), injector);
 }
 
+/// The status recorded for a request whose client went away before it was answered: nginx's 499, "client closed
+/// request". There's no response: hyper drops the request's future when the connection closes.
+pub const CLIENT_CLOSED_REQUEST: u16 = 499;
+
+/// Runs a closure when dropped, unless [`Self::disarm`]ed first. A middleware arms one around the rest of the
+/// request, so a request whose future is dropped (its client went away) is still recorded.
+pub struct IfDropped<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> IfDropped<F> {
+    pub fn new(record: F) -> Self {
+        Self(Some(record))
+    }
+
+    /// The request was answered: nothing to do when dropped.
+    pub fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl<F: FnOnce()> Drop for IfDropped<F> {
+    fn drop(&mut self) {
+        if let Some(record) = self.0.take() {
+            record();
+        }
+    }
+}
+
 /// The route template a request matched, such as `/api/v1/todo-lists/{list-id}`. [`record_route`] puts it in
 /// the response's extensions for [`trace`].
 #[derive(Debug, Clone)]
 struct MatchedRoute(String);
 
 /// Opens the request's server span, continuing the caller's trace if the request carries a `traceparent`, and
-/// records `http.server.request.duration` once the response is ready.
+/// records `http.server.request.duration` once the response is ready. A request whose client goes away first is
+/// recorded with status [`CLIENT_CLOSED_REQUEST`], without its route, which only a response carries.
 ///
 /// The span is named `<method> <route>` (`GET /api/v1/todo-lists/{list-id}`) once a route matched, else just the
 /// method. Unmatched requests get no route label, so unknown paths can't inflate the metric's cardinality.
@@ -83,7 +111,16 @@ pub async fn trace(State(metrics): State<RequestMetrics>, request: Request, next
     }
 
     let start = Instant::now();
+    let gone = IfDropped::new(|| {
+        span.record("http.response.status_code", CLIENT_CLOSED_REQUEST);
+        let attributes = [
+            KeyValue::new("http.request.method", method.to_string()),
+            KeyValue::new("http.response.status_code", i64::from(CLIENT_CLOSED_REQUEST)),
+        ];
+        metrics.duration.record(start.elapsed().as_secs_f64(), &attributes);
+    });
     let response = next.run(request).instrument(span.clone()).await;
+    gone.disarm();
     let duration = start.elapsed().as_secs_f64();
 
     let status = response.status();
@@ -124,5 +161,75 @@ impl Extractor for HeaderExtractor<'_> {
 
     fn keys(&self) -> Vec<&str> {
         self.0.keys().map(axum::http::HeaderName::as_str).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use axum::Router;
+    use axum::body::Body;
+    use axum::middleware::from_fn_with_state;
+    use axum::routing::get;
+    use opentelemetry::metrics::MeterProvider as _;
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+    use tokio::sync::Notify;
+    use tower::ServiceExt as _;
+
+    use super::*;
+
+    /// The statuses of the recorded `http.server.request.duration` data points.
+    fn recorded_statuses(exporter: &InMemoryMetricExporter) -> Vec<i64> {
+        let mut statuses = Vec::new();
+        for resource in exporter.get_finished_metrics().expect("metrics") {
+            for scope in resource.scope_metrics() {
+                for metric in scope.metrics().filter(|m| m.name() == "http.server.request.duration") {
+                    if let AggregatedMetrics::F64(MetricData::Histogram(histogram)) = metric.data() {
+                        for point in histogram.data_points() {
+                            statuses.extend(
+                                point
+                                    .attributes()
+                                    .filter(|kv| kv.key.as_str() == "http.response.status_code")
+                                    .filter_map(|kv| match kv.value {
+                                        opentelemetry::Value::I64(status) => Some(status),
+                                        _ => None,
+                                    }),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        statuses
+    }
+
+    #[tokio::test]
+    async fn a_request_whose_client_goes_away_is_recorded_as_499() {
+        let exporter = InMemoryMetricExporter::default();
+        let provider = SdkMeterProvider::builder()
+            .with_reader(PeriodicReader::builder(exporter.clone()).build())
+            .build();
+        let metrics = RequestMetrics::new(&provider.meter("test"));
+        let started = Arc::new(Notify::new());
+        let handler_started = Arc::clone(&started);
+        let router = Router::new()
+            .route(
+                "/",
+                get(move || async move {
+                    handler_started.notify_one();
+                    std::future::pending::<()>().await;
+                }),
+            )
+            .layer(from_fn_with_state(metrics, trace));
+
+        let request = tokio::spawn(router.oneshot(Request::get("/").body(Body::empty()).expect("request")));
+        started.notified().await;
+        request.abort(); // the connection closes: hyper drops the request's future
+        let _ = request.await;
+
+        provider.force_flush().expect("flush");
+        assert_eq!(recorded_statuses(&exporter), vec![i64::from(CLIENT_CLOSED_REQUEST)]);
     }
 }
