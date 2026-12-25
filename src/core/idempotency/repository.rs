@@ -8,6 +8,10 @@ use sqlx::PgConnection;
 use super::{Key, Response, StoredKey};
 use crate::core::repository::{RepositoryError, RepositoryResult};
 
+/// The most keys one purge statement deletes. A purge repeats it until fewer are left, so a large backlog never makes
+/// one statement long enough to hit `statement_timeout`.
+pub(super) const PURGE_BATCH: i64 = 1000;
+
 /// Inserts `key`'s row, or takes over a row of the same key older than `ttl`. Run it in the create's transaction: the
 /// row is then locked until that ends, and a concurrent request with the same key waits here for it.
 ///
@@ -92,9 +96,10 @@ pub(super) async fn complete(conn: &mut PgConnection, key: &Key, response: &Resp
     Ok(())
 }
 
-/// Deletes the keys older than `ttl`: they're expired, and a new request with one of them would take it over anyway.
+/// Deletes up to [`PURGE_BATCH`] keys older than `ttl`: they're expired, and a new request with one of them would take
+/// it over anyway.
 ///
-/// Returns the number deleted.
+/// Returns the number deleted: fewer than a batch means none are left.
 ///
 /// # Errors
 ///
@@ -106,8 +111,14 @@ pub(super) async fn complete(conn: &mut PgConnection, key: &Key, response: &Resp
 )]
 pub(super) async fn purge_expired(conn: &mut PgConnection, ttl: Duration) -> RepositoryResult<u64> {
     let result = sqlx::query!(
-        "DELETE FROM idempotency_key WHERE created_at <= now() - make_interval(secs => $1::float8)",
+        "DELETE FROM idempotency_key
+             WHERE (user_id, key) IN (
+                 SELECT user_id, key FROM idempotency_key
+                  WHERE created_at <= now() - make_interval(secs => $1::float8)
+                  LIMIT $2
+             )",
         ttl.as_secs_f64(),
+        PURGE_BATCH,
     )
     .execute(conn)
     .await?;

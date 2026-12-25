@@ -45,7 +45,8 @@ Metrics are OpenTelemetry instruments, named by the semantic conventions. They i
 operation duration (from the Postgres and Redis spans), Postgres pool connections, process metrics (Linux only), Tokio
 runtime metrics, and the [job metrics](background-jobs.md#monitoring).
 
-They're served in Prometheus format at `/metrics` by default. `OTEL_METRICS_EXPORTER=otlp` pushes them to the OTLP
+They're served in Prometheus format at `/metrics` by default, on the API's port and without authentication: keep it
+off the public ingress ([Deployment](deployment.md#metrics)). `OTEL_METRICS_EXPORTER=otlp` pushes them to the OTLP
 endpoint instead (every 60 seconds, set by `OTEL_METRIC_EXPORT_INTERVAL`), and `prometheus,otlp` does both.
 
 ## Health
