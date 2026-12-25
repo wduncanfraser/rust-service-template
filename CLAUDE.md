@@ -164,6 +164,8 @@ through `tokio::task_local!`s (`authn::current_user()`, `http::middleware::curre
   Create instruments from the meter in `telemetry::Metrics` (passed in, like `RequestMetrics` and the pool gauges),
   never from `opentelemetry::global`: `init` sets the global meter provider only for the process and Tokio crates.
 - Only spans with this crate's target are exported (`telemetry::span_filter`); library spans stay out.
+- Trace context goes to the service's own dependencies only: OpenFGA's gRPC requests carry it (the `TraceContext`
+  interceptor in `openfga.rs`, through `telemetry::http::inject_current_context`); Discord, a third party, gets none.
 - tracing-opentelemetry ignores `otel.name` once a span has started, so `telemetry::http::trace` renames the server
   span through `span.context().span().update_name(..)`. Other fields recorded late (`span.record`) work.
 - Mark infrastructure failures on client spans with `otel.status_code = "ERROR"` (declare it `Empty`); permission

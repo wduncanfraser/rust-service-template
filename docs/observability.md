@@ -21,7 +21,10 @@ exported, not the debug spans of libraries such as hyper.
 - **Database.** One client span per repository function (such as `SELECT todo_list`), from `#[tracing::instrument]`.
 - **Redis.** One span per session-store call, named for its command (`GET`, `SET`, ...).
 - **OpenFGA.** `openfga.check`, `openfga.listObjects` and the other calls.
-- **Outbound HTTP.** The Discord sign-in. Trace context isn't sent to Discord, a third party, or to OpenFGA.
+- **Outbound HTTP.** The Discord sign-in.
+- **Trace context.** Requests to OpenFGA carry the trace context (`traceparent`), so OpenFGA's own spans can join the
+  trace when it exports them. Requests to Discord don't: Discord is a third party, with no use for the service's trace
+  ids or baggage.
 
 **Export is off by default.** The template ships no tracing backend; choosing one belongs to whoever deploys the
 service. Spans and trace ids exist either way (they're in the logs), but go nowhere until you opt in:

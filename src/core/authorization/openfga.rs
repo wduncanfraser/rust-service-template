@@ -8,7 +8,12 @@ use openfga_client::client::{
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use openfga_client::tonic::metadata::{MetadataKey, MetadataMap, MetadataValue};
+use openfga_client::tonic::service::Interceptor;
+use openfga_client::tonic::service::interceptor::InterceptedService;
 use openfga_client::tonic::transport::{Channel, Endpoint};
+use openfga_client::tonic::{Request, Status};
+use opentelemetry::propagation::Injector;
 use tokio::sync::OnceCell;
 use tracing::{Instrument as _, Span};
 use uuid::Uuid;
@@ -18,6 +23,7 @@ use super::{
     AuthorizationFailure, AuthorizationService, CheckError, Forbidden, Permission, Resource, ResourceType, Tuple,
 };
 use crate::config;
+use crate::telemetry::http::inject_current_context;
 
 /// OpenFGA's default cap on tuples per write request (`OPENFGA_MAX_TUPLES_PER_WRITE`). Cleanup can exceed
 /// it, so [`AuthorizationService::delete_all_tuples_for`] deletes in chunks of this size.
@@ -26,6 +32,32 @@ const MAX_TUPLES_PER_WRITE: usize = 100;
 const READ_PAGE_SIZE: i32 = 100;
 /// Bounds a read of every tuple involving one resource (100 tuples a page).
 const MAX_READ_PAGES: u32 = 10_000;
+
+/// The gRPC channel to OpenFGA, with [`TraceContext`] on every request.
+type Transport = InterceptedService<Channel, TraceContext>;
+
+/// Puts the current trace context (an `openfga.*` span, while one runs) on each request to OpenFGA, so its own spans
+/// can join the caller's trace.
+#[derive(Debug, Clone, Copy)]
+struct TraceContext;
+
+impl Interceptor for TraceContext {
+    fn call(&mut self, mut request: Request<()>) -> Result<Request<()>, Status> {
+        inject_current_context(&mut MetadataInjector(request.metadata_mut()));
+        Ok(request)
+    }
+}
+
+/// Writes propagation fields into gRPC metadata. A field that isn't valid metadata is skipped.
+struct MetadataInjector<'a>(&'a mut MetadataMap);
+
+impl Injector for MetadataInjector<'_> {
+    fn set(&mut self, key: &str, value: String) {
+        if let (Ok(key), Ok(value)) = (MetadataKey::from_bytes(key.as_bytes()), MetadataValue::try_from(value)) {
+            self.0.insert(key, value);
+        }
+    }
+}
 
 /// The OpenFGA URL is invalid, or the store and model couldn't be resolved.
 #[derive(Debug, thiserror::Error)]
@@ -58,7 +90,7 @@ pub enum OpenFgaSetupError {
 /// pinned for every request: provisioning a new model version takes effect at the next start.
 #[derive(Debug, Clone)]
 pub struct OpenFgaAuthorizationService {
-    service: OpenFgaServiceClient<Channel>,
+    service: OpenFgaServiceClient<Transport>,
     store_name: String,
     store_id: Option<String>,
     pinned: Arc<OnceCell<Pinned>>,
@@ -68,7 +100,7 @@ pub struct OpenFgaAuthorizationService {
 /// at.
 #[derive(Debug)]
 struct Pinned {
-    client: OpenFgaClient<Channel>,
+    client: OpenFgaClient<Transport>,
     child_links: HashMap<String, Vec<ChildLink>>,
 }
 
@@ -85,7 +117,7 @@ impl OpenFgaAuthorizationService {
                 source,
             })?;
         Ok(Self {
-            service: OpenFgaServiceClient::new(endpoint.connect_lazy()),
+            service: OpenFgaServiceClient::with_interceptor(endpoint.connect_lazy(), TraceContext),
             store_name: config.store_name.clone(),
             store_id: config.store_id.clone(),
             pinned: Arc::default(),
@@ -113,7 +145,7 @@ impl OpenFgaAuthorizationService {
     }
 
     /// The client for the pinned store and model, resolving them on first use.
-    async fn client(&self) -> Result<&OpenFgaClient<Channel>, AuthorizationFailure> {
+    async fn client(&self) -> Result<&OpenFgaClient<Transport>, AuthorizationFailure> {
         Ok(&self.pinned().await?.client)
     }
 
@@ -423,6 +455,35 @@ fn without_condition(key: TupleKey) -> TupleKeyWithoutCondition {
 mod tests {
     use super::*;
     use crate::core::authorization::Relation;
+    use opentelemetry::trace::{TraceContextExt as _, TracerProvider as _};
+    use opentelemetry_sdk::trace::SdkTracerProvider;
+    use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    #[test]
+    fn requests_carry_the_current_trace_context() {
+        let provider = SdkTracerProvider::builder().build();
+        let subscriber =
+            tracing_subscriber::registry().with(tracing_opentelemetry::layer().with_tracer(provider.tracer("test")));
+        tracing::subscriber::with_default(subscriber, || {
+            let traceparent = |request: Request<()>| {
+                request
+                    .metadata()
+                    .get("traceparent")
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned)
+            };
+            let span = tracing::info_span!("openfga");
+            let trace_id = span.context().span().span_context().trace_id().to_string();
+
+            let inside = span.in_scope(|| TraceContext.call(Request::new(())));
+            let outside = TraceContext.call(Request::new(()));
+
+            let inside = inside.ok().and_then(traceparent).unwrap_or_default();
+            assert!(inside.contains(&trace_id), "{inside} carries trace {trace_id}");
+            assert_eq!(outside.ok().and_then(traceparent), None, "no span, no trace context");
+        });
+    }
 
     #[test]
     fn parent_links_put_the_child_in_the_object() {
