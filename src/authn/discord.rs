@@ -48,10 +48,12 @@ impl OAuthError {
         }
     }
 
-    /// A failed call to the token endpoint: a 4xx answer is a rejection; no answer, a 5xx or an unreadable body
-    /// means the provider is unavailable.
+    /// A failed call to the token endpoint: a 400 or 401 answer is a rejection, as OAuth answers a bad grant or
+    /// client; no answer, any other status (a 429 included) or an unreadable body means the provider is unavailable.
     fn token(step: &'static str, error: reqwest::Error) -> Self {
-        let rejected = error.status().is_some_and(|status| status.is_client_error());
+        let rejected = error
+            .status()
+            .is_some_and(|status| status == StatusCode::BAD_REQUEST || status == StatusCode::UNAUTHORIZED);
         Self {
             step,
             unavailable: !rejected,
