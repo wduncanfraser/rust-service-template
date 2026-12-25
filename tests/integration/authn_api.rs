@@ -36,6 +36,8 @@ pub fn tests() -> Vec<Test> {
         rate_limited_refresh_keeps_the_session,
         refresh_finishes_when_the_request_is_dropped,
         refresh_refused_after_another_request_refreshed_keeps_the_session,
+        logout_during_a_refresh_holds,
+        refresh_finishing_after_another_uses_that_session,
         session_index_expires_with_the_last_session,
     )
 }
@@ -356,6 +358,63 @@ async fn refresh_refused_after_another_request_refreshed_keeps_the_session(cx: T
     );
     let stored = store.read(&id).await.expect("read").expect("still stored");
     assert!(stored == rotated, "the other request's session is kept");
+}
+
+/// A refresh stores its session only if the stored one is unchanged, so a logout while Discord answers holds.
+async fn logout_during_a_refresh_holds(cx: TestContext) {
+    let store = cx.sessions();
+    let id = Uuid::new_v4().simple().to_string();
+    let token = format!("logout-{id}");
+    let held = cx.held_refreshes.hold_then_grant(&token);
+    store
+        .write(&id, &session(&user(), &token, Utc::now() + TimeDelta::hours(2)))
+        .await
+        .expect("store session");
+    let client = cx.anonymous().with_cookie(signed_cookie(&id));
+    let request = tokio::spawn(async move { client.get("/api/v1/todo-lists").await });
+
+    held.wait().await; // the refresh has reached Discord
+    store.invalidate(&id).await.expect("log out");
+    held.wait().await; // Discord grants the refresh
+
+    let response = request.await.expect("request");
+    assert_eq!(response.status, 401, "{response:?}");
+    assert!(
+        response.set_cookie(COOKIE_NAME).is_none(),
+        "the session isn't re-issued: {response:?}"
+    );
+    assert!(
+        store.read(&id).await.expect("read").is_none(),
+        "the refresh doesn't bring the session back"
+    );
+}
+
+/// A refresh that finishes after another request stored its own refresh uses that session, not its own.
+async fn refresh_finishing_after_another_uses_that_session(cx: TestContext) {
+    let store = cx.sessions();
+    let user = user();
+    let id = Uuid::new_v4().simple().to_string();
+    let token = format!("late-{id}");
+    let held = cx.held_refreshes.hold_then_grant(&token);
+    store
+        .write(&id, &session(&user, &token, Utc::now() + TimeDelta::hours(2)))
+        .await
+        .expect("store session");
+    let client = cx.anonymous().with_cookie(signed_cookie(&id));
+    let request = tokio::spawn(async move { client.get("/api/v1/todo-lists").await });
+
+    held.wait().await; // the refresh has reached Discord
+    let other = session(&user, "other", Utc::now() + TimeDelta::days(7));
+    store
+        .write(&id, &other)
+        .await
+        .expect("the other request stores its refresh");
+    held.wait().await; // Discord grants the refresh
+
+    let response = request.await.expect("request");
+    assert_eq!(response.status, 200, "{response:?}");
+    let stored = store.read(&id).await.expect("read").expect("still stored");
+    assert!(stored == other, "the other request's session is kept");
 }
 
 /// The user's session index expires with their last session, and a write prunes entries that have expired.

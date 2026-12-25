@@ -21,7 +21,6 @@ use crate::http::contract::rewrite_rejections;
 use crate::http::idempotency::fingerprint_requests;
 use crate::http::middleware::{limit_body, log_and_recover, request_id};
 use crate::http::problem::{Problem, types};
-use crate::http::swagger;
 use crate::telemetry::http::RequestMetrics;
 use crate::telemetry::{self, Metrics, Monitoring};
 use crate::todo::api::TodosHandler;
@@ -127,7 +126,6 @@ pub fn router(state: AppState) -> Router {
     let routes = Router::new()
         .nest(API_BASE_PATH, api)
         .merge(state.authenticator.routes())
-        .merge(swagger::routes())
         .merge(telemetry::routes(state.monitoring))
         .route_layer(from_fn(telemetry::http::record_route))
         .layer(cors(&state.cors));

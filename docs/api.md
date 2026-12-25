@@ -12,7 +12,7 @@ status codes are listed in the [README](../README.md#api-at-a-glance).
    router into `api/src/generated/`; never edit those either. CI fails if generated code drifts.
 4. Implement any new operation in its feature's `api.rs`, and bump `info.version` (see [Versioning](#versioning)).
 
-Swagger UI serves the bundled spec at `/swagger`.
+To browse the API, open the bundled spec in any OpenAPI viewer.
 
 ### How generation runs
 

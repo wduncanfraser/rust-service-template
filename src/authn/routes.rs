@@ -129,23 +129,41 @@ impl Authenticator {
         let refreshed = tokio::spawn(
             async move {
                 let refreshed = this.inner.provider.refresh(&task_session).await?;
-                this.inner
+                // Stored only if the session still has the refresh token this refresh used, so a logout during it
+                // holds.
+                let previous = task_session.refresh_token.as_deref().unwrap_or_default();
+                let replaced = this
+                    .inner
                     .store
-                    .write(&task_id, &refreshed)
+                    .replace_refreshed(&task_id, previous, &refreshed)
                     .await
                     .map_err(RefreshError::Store)?;
-                Ok::<_, RefreshError>(refreshed)
+                Ok::<_, RefreshError>((refreshed, replaced))
             }
             .in_current_span(),
         )
         .await
         .expect("the refresh task doesn't panic");
-        let refreshed = match refreshed {
-            Ok(refreshed) => refreshed,
-            Err(RefreshError::Store(error)) => return Err(error),
-            Err(RefreshError::Provider(error)) => return self.after_failed_refresh(id, session, error).await,
+        match refreshed {
+            Ok((refreshed, true)) => Ok(Some((id, refreshed, true))),
+            Ok((_, false)) => self.after_changed_during_refresh(id, &session).await,
+            Err(RefreshError::Store(error)) => Err(error),
+            Err(RefreshError::Provider(error)) => self.after_failed_refresh(id, session, error).await,
+        }
+    }
+
+    /// Handles a refresh whose session changed before it could be stored: a logout deleted it, so there's no
+    /// session, or another request refreshed it first, so that one is used.
+    async fn after_changed_during_refresh(
+        &self,
+        id: String,
+        session: &UserSession,
+    ) -> Result<Option<(String, UserSession, bool)>, SessionStoreError> {
+        let Some(stored) = self.inner.store.read(&id).await? else {
+            tracing::info!(user_id = session.user_id, "session ended during its refresh");
+            return Ok(None);
         };
-        Ok(Some((id, refreshed, true)))
+        Ok(Some((id, stored, true)))
     }
 
     /// Handles a refresh the provider didn't complete: keeps the session if Discord is unavailable, and otherwise
