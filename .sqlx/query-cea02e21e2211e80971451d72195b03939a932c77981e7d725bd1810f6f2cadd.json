@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM idempotency_key\n             WHERE (user_id, key) IN (\n                 SELECT user_id, key FROM idempotency_key\n                  WHERE created_at <= now() - make_interval(secs => $1::float8)\n                  LIMIT $2\n             )\n               -- Repeated, so the recheck after waiting on a row's lock applies it to the row as it is now: a key a\n               -- request has just taken over (a new created_at) stays.\n               AND created_at <= now() - make_interval(secs => $1::float8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cea02e21e2211e80971451d72195b03939a932c77981e7d725bd1810f6f2cadd"
+}

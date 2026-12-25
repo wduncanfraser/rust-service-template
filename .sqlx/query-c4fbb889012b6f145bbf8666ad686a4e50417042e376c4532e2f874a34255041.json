@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM job\n             WHERE id IN (\n                 SELECT id FROM job\n                  WHERE updated_at < now() - make_interval(secs => $1::float8)\n                    AND (attempts >= max_attempts OR kind <> ALL($2::text[]))\n                  LIMIT $3\n             )\n               -- Repeated, so the recheck after waiting on a row's lock applies them to the row as it is now: a dead\n               -- job retried by hand in the meantime stays.\n               AND updated_at < now() - make_interval(secs => $1::float8)\n               AND (attempts >= max_attempts OR kind <> ALL($2::text[]))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c4fbb889012b6f145bbf8666ad686a4e50417042e376c4532e2f874a34255041"
+}

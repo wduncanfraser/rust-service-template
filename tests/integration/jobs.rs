@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use rust_service_template::core::jobs::{self, JobError, JobHandler, Kind, PurgeJobHandler, Worker};
 use rust_service_template::telemetry::Metrics;
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use crate::support::{Test, TestContext, jobs_config, tests};
 
@@ -23,6 +24,8 @@ pub fn tests() -> Vec<Test> {
         sampling_the_queue_reports_due_dead_and_lag_per_kind,
         purge_deletes_only_dead_and_orphaned_jobs_past_retention,
         purge_deletes_more_than_one_batch,
+        purge_keeps_a_job_retried_while_it_waited,
+        recurring_job_claimed_without_recording_a_run_never_dies,
     ]
 }
 
@@ -113,6 +116,28 @@ impl JobHandler for Recurring {
     async fn handle(&self, _: Value) -> Result<(), JobError> {
         *self.runs.lock().expect("lock") += 1;
         Ok(())
+    }
+}
+
+/// A recurring kind whose runs never finish, so none is recorded. It signals each start.
+#[derive(Debug, Default)]
+struct Hanging {
+    started: Notify,
+}
+
+#[async_trait]
+impl JobHandler for Hanging {
+    fn kind(&self) -> Kind {
+        RECURRING
+    }
+
+    fn interval(&self) -> Option<Duration> {
+        Some(Duration::from_hours(1))
+    }
+
+    async fn handle(&self, _: Value) -> Result<(), JobError> {
+        self.started.notify_one();
+        std::future::pending().await
     }
 }
 
@@ -398,4 +423,57 @@ async fn purge_deletes_more_than_one_batch(cx: TestContext) {
         .await
         .expect("jobs");
     assert_eq!(left, [0]);
+}
+
+/// The purge's batch is chosen before it waits on a row's lock. A dead job retried by hand meanwhile stays.
+async fn purge_keeps_a_job_retried_while_it_waited(cx: TestContext) {
+    let id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO job (kind, payload, attempts, updated_at)
+         VALUES ($1, '{}'::jsonb, 20, now() - interval '2 days') RETURNING id",
+    )
+    .bind(FLAKY.name)
+    .fetch_one(&cx.pool)
+    .await
+    .expect("insert dead");
+
+    let mut retry = cx.pool.begin().await.expect("begin");
+    sqlx::query("UPDATE job SET attempts = 0, run_at = now(), updated_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut *retry)
+        .await
+        .expect("retry");
+    let kinds = vec![FLAKY.name.to_owned(), jobs::PURGE_KIND.name.to_owned()];
+    let purge = PurgeJobHandler::new(cx.pool.clone(), Duration::from_hours(24), kinds);
+    let purging = tokio::spawn(async move { purge.handle(Value::Null).await });
+    cx.wait_until_blocked("DELETE FROM job").await;
+    retry.commit().await.expect("commit");
+    purging.await.expect("purge task").expect("purge");
+
+    assert_eq!(cx.job_count(FLAKY).await, 1, "the retried job stays");
+}
+
+/// A recurring job's runs aren't counted as attempts, so claims whose runs are never recorded (a killed pod, say)
+/// don't kill it.
+async fn recurring_job_claimed_without_recording_a_run_never_dies(cx: TestContext) {
+    let handler = Arc::new(Hanging::default());
+    let worker = worker(&cx, 0, handler.clone());
+    for claim in 1..=25 {
+        execute(
+            &cx,
+            "UPDATE job SET run_at = now(), locked_until = NULL WHERE kind = 'test.recurring'",
+        )
+        .await;
+        // Claims and starts the run, then drops it: nothing is recorded.
+        tokio::select! {
+            _ = worker.run_due(10) => panic!("claim {claim}: the run finished"),
+            () = handler.started.notified() => {}
+            () = tokio::time::sleep(Duration::from_secs(10)) => panic!("claim {claim}: not claimed"),
+        }
+    }
+
+    let attempts: i32 = sqlx::query_scalar("SELECT attempts FROM job WHERE kind = 'test.recurring'")
+        .fetch_one(&cx.pool)
+        .await
+        .expect("one row");
+    assert_eq!(attempts, 0);
 }

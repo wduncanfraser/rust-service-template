@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  version: 0.2.2
+  version: 0.2.3
   title: Todo
   description: Todo API for the service templates
 servers:
@@ -342,6 +342,7 @@ components:
       required: false
       schema:
         type: integer
+        format: int64
         minimum: 1
         default: 1
       description: The page number of results to return.
@@ -543,15 +544,18 @@ components:
       properties:
         page:
           type: integer
+          format: int64
           example: 1
         pageSize:
           type: integer
           example: 20
         totalPages:
           type: integer
+          format: int64
           example: 100
         totalRows:
           type: integer
+          format: int64
           example: 1000
       description: Paginated Results with metadata describing the page
     TodoListName:

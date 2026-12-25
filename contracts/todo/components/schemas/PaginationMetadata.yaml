@@ -8,14 +8,17 @@ required:
 properties:
   page:
     type: integer
+    format: int64
     example: 1
   pageSize:
     type: integer
     example: 20
   totalPages:
     type: integer
+    format: int64
     example: 100
   totalRows:
     type: integer
+    format: int64
     example: 1000
 description: Paginated Results with metadata describing the page

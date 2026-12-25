@@ -1,7 +1,7 @@
 ---
 openapi: 3.0.3
 info:
-  version: 0.2.2
+  version: 0.2.3
   title: Todo
   description: Todo API for the service templates
 security:

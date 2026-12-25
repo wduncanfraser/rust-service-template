@@ -1,6 +1,6 @@
 //! Paging query parameters.
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 
 use todo_api::types::PaginationMetadata;
 
@@ -33,7 +33,7 @@ pub fn page_request(page_size: Option<i64>, page: Option<i64>) -> Result<PageReq
     }
     match (
         u32::try_from(page_size).ok().and_then(NonZeroU32::new),
-        u32::try_from(page).ok().and_then(NonZeroU32::new),
+        u64::try_from(page).ok().and_then(NonZeroU64::new),
     ) {
         (Some(page_size), Some(page)) if errors.is_empty() => Ok(PageRequest { page, page_size }),
         _ => Err(Problem::contract_violation(errors)),
@@ -48,7 +48,7 @@ fn parameter_error(name: &str, code: Code) -> ErrorItem {
 #[must_use]
 pub fn pagination<T>(page: &Page<T>) -> PaginationMetadata {
     PaginationMetadata {
-        page: i64::from(page.request.page.get()),
+        page: i64::try_from(page.request.page.get()).unwrap_or(i64::MAX),
         page_size: i64::from(page.request.page_size.get()),
         total_pages: i64::try_from(page.total_pages()).unwrap_or(i64::MAX),
         total_rows: i64::try_from(page.total_rows).unwrap_or(i64::MAX),

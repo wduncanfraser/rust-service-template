@@ -29,6 +29,7 @@ pub fn tests() -> Vec<Test> {
         get_logout_does_not_end_the_session,
         sessions_near_expiry_are_refreshed,
         failed_refresh_requires_signing_in_again,
+        session_without_a_refresh_token_is_used_until_it_expires,
         refresh_that_cannot_reach_discord_keeps_the_session,
         refresh_refused_after_another_request_refreshed_keeps_the_session,
         session_index_expires_with_the_last_session,
@@ -228,11 +229,20 @@ async fn sessions_near_expiry_are_refreshed(cx: TestContext) {
 }
 
 async fn failed_refresh_requires_signing_in_again(cx: TestContext) {
-    for refresh_token in [Some("revoked"), None] {
-        let cookie = session_cookie(&cx.sessions(), &user(), TimeDelta::hours(2), refresh_token).await;
-        let response = cx.anonymous().with_cookie(cookie).get("/api/v1/todo-lists").await;
-        assert_eq!(response.status, 401, "{refresh_token:?}: {response:?}");
-    }
+    let cookie = session_cookie(&cx.sessions(), &user(), TimeDelta::hours(2), Some("revoked")).await;
+    let response = cx.anonymous().with_cookie(cookie).get("/api/v1/todo-lists").await;
+    assert_eq!(response.status, 401, "{response:?}");
+}
+
+/// A session with no refresh token can't be refreshed, but it's valid until it expires.
+async fn session_without_a_refresh_token_is_used_until_it_expires(cx: TestContext) {
+    let cookie = session_cookie(&cx.sessions(), &user(), TimeDelta::hours(2), None).await;
+    let response = cx.anonymous().with_cookie(cookie).get("/api/v1/todo-lists").await;
+    assert_eq!(response.status, 200, "{response:?}");
+    assert!(
+        response.set_cookie(COOKIE_NAME).is_none(),
+        "not refreshed, so not re-issued: {response:?}"
+    );
 }
 
 /// The session is still valid, so a Discord outage doesn't sign the user out: the next request tries again.

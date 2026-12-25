@@ -1,11 +1,12 @@
 //! Paging: what a caller asks for, and one page of results.
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 
-/// The page a caller asks for: a 1-based page number and a page size, both at least 1.
+/// The page a caller asks for: a 1-based page number and a page size, both at least 1. The page number takes any value
+/// the contract allows (an `int64`): a page past the last is empty, however large.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageRequest {
-    pub page: NonZeroU32,
+    pub page: NonZeroU64,
     pub page_size: NonZeroU32,
 }
 
@@ -16,16 +17,24 @@ impl PageRequest {
         i64::from(self.page_size.get())
     }
 
-    /// Rows before this page, as a SQL `OFFSET`.
+    /// Rows before this page, as a SQL `OFFSET`. It saturates at `i64::MAX`; only a page that isn't past the last
+    /// ([`Self::is_past`]) is queried, and its offset is below the row count.
     #[must_use]
     pub fn offset(self) -> i64 {
-        i64::from(self.page.get() - 1) * self.limit()
+        self.rows_before()
+            .and_then(|rows| i64::try_from(rows).ok())
+            .unwrap_or(i64::MAX)
     }
 
     /// Whether this page starts after the last of `total_rows` rows, so it has none.
     #[must_use]
     pub fn is_past(self, total_rows: u64) -> bool {
-        u64::from(self.page.get() - 1) * u64::from(self.page_size.get()) >= total_rows
+        self.rows_before().is_none_or(|rows| rows >= total_rows)
+    }
+
+    /// Rows before this page, or `None` if that overflows a `u64` (so it's past any row count).
+    fn rows_before(self) -> Option<u64> {
+        (self.page.get() - 1).checked_mul(u64::from(self.page_size.get()))
     }
 }
 
@@ -71,9 +80,9 @@ impl<T> Page<T> {
 mod tests {
     use super::*;
 
-    fn request(page: u32, page_size: u32) -> PageRequest {
+    fn request(page: u64, page_size: u32) -> PageRequest {
         PageRequest {
-            page: NonZeroU32::new(page).expect("page >= 1"),
+            page: NonZeroU64::new(page).expect("page >= 1"),
             page_size: NonZeroU32::new(page_size).expect("page_size >= 1"),
         }
     }
@@ -91,7 +100,16 @@ mod tests {
         assert!(!request(1, 20).is_past(1));
         assert!(!request(2, 20).is_past(21));
         assert!(request(2, 20).is_past(20));
-        assert!(request(u32::MAX, 100).is_past(u64::from(u32::MAX)));
+        assert!(request(u64::from(u32::MAX), 100).is_past(u64::from(u32::MAX)));
+        assert!(
+            request(u64::MAX, 100).is_past(u64::MAX),
+            "overflowing the row count is past it"
+        );
+    }
+
+    #[test]
+    fn offset_saturates() {
+        assert_eq!(request(u64::MAX, 100).offset(), i64::MAX);
     }
 
     #[test]
