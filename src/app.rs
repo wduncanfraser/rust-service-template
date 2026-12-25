@@ -71,13 +71,7 @@ impl AppState {
         let pool = database::pool(&config.database)?;
         let openfga = OpenFgaAuthorizationService::new(&config.openfga)?;
         let authorization = Arc::new(openfga.clone());
-        // Connects on first use, so the service starts while Redis is down.
-        let redis = ConnectionManager::new_lazy_with_config(
-            redis::Client::open(config.redis.url())?,
-            ConnectionManagerConfig::default()
-                .set_connection_timeout(Some(REDIS_CONNECT_TIMEOUT))
-                .set_response_timeout(Some(REDIS_RESPONSE_TIMEOUT)),
-        )?;
+        let redis = session_store_connection(redis::Client::open(config.redis.url())?)?;
         let provider = DiscordProvider::new(&config.authentication.oauth, DiscordEndpoints::default())?;
         let jobs = Worker::new(
             pool.clone(),
@@ -138,6 +132,21 @@ pub fn router(state: AppState) -> Router {
 const REDIS_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a Redis command waits for its answer.
 const REDIS_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The Redis connection, opened on first use, so the service starts while Redis is down. Each connect and command
+/// has its own timeout; a dropped connection reconnects with retries.
+///
+/// # Errors
+///
+/// Fails if the client's settings are invalid.
+pub(crate) fn session_store_connection(client: redis::Client) -> redis::RedisResult<ConnectionManager> {
+    ConnectionManager::new_lazy_with_config(
+        client,
+        ConnectionManagerConfig::default()
+            .set_connection_timeout(Some(REDIS_CONNECT_TIMEOUT))
+            .set_response_timeout(Some(REDIS_RESPONSE_TIMEOUT)),
+    )
+}
 
 /// Allows each configured origin.
 fn cors(config: &config::Cors) -> CorsLayer {
