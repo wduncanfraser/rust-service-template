@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, completed_at, todo_list_id, created_by_user_id, created_at, updated_at, version\n         FROM todo\n         WHERE todo_list_id = ANY($1) AND ($2::bool IS NULL OR (completed_at IS NOT NULL) = $2)\n         ORDER BY created_at ASC\n         LIMIT $3 OFFSET $4",
+  "query": "SELECT id, name, description, created_by_user_id, created_at, updated_at, version\n         FROM todo_list\n         WHERE id = ANY($1)\n         ORDER BY created_at ASC, id ASC\n         LIMIT $2 OFFSET $3",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "todo",
+            "table": "todo_list",
             "name": "id"
           }
         }
@@ -20,73 +20,62 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "todo",
+            "table": "todo_list",
             "name": "name"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "completed_at",
-        "type_info": "Timestamptz",
+        "name": "description",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "todo",
-            "name": "completed_at"
+            "table": "todo_list",
+            "name": "description"
           }
         }
       },
       {
         "ordinal": 3,
-        "name": "todo_list_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "todo",
-            "name": "todo_list_id"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
         "name": "created_by_user_id",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "todo",
+            "table": "todo_list",
             "name": "created_by_user_id"
           }
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "todo",
+            "table": "todo_list",
             "name": "created_at"
           }
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "todo",
+            "table": "todo_list",
             "name": "updated_at"
           }
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "version",
         "type_info": "Int8",
         "origin": {
           "Table": {
-            "table": "todo",
+            "table": "todo_list",
             "name": "version"
           }
         }
@@ -95,7 +84,6 @@
     "parameters": {
       "Left": [
         "UuidArray",
-        "Bool",
         "Int8",
         "Int8"
       ]
@@ -107,9 +95,8 @@
       false,
       false,
       false,
-      false,
       false
     ]
   },
-  "hash": "e2988093c2b386460ba8b0450218dc150e82813cd9b7300c0b455ffc6c619da9"
+  "hash": "f9bdd6860dbf19166631bb3278b4897ce4f8f2882c7b2591bff9a3ff440ab27e"
 }

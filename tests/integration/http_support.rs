@@ -25,6 +25,8 @@ pub const TOKEN_OUTAGE_CODE: &str = "token-outage";
 pub const IDENTITY_OUTAGE_CODE: &str = "identity-outage";
 /// The stand-in accepts this refresh token.
 pub const GOOD_REFRESH_TOKEN: &str = "good-refresh";
+/// The stand-in's token endpoint fails with a 503 for this refresh token.
+pub const REFRESH_OUTAGE_TOKEN: &str = "refresh-outage";
 /// The user the stand-in signs in.
 pub const DISCORD_USER: &str = "discord-user";
 
@@ -171,8 +173,13 @@ pub async fn session_cookie(
         expiration: Utc::now() + expires_in,
     };
     store.write(&id, &session).await.expect("store session");
+    signed_cookie(&id)
+}
+
+/// A validly signed session cookie naming `id`, whether or not a session is stored under it.
+pub fn signed_cookie(id: &str) -> String {
     let signer = Signer::new(&hex::decode(SIGNING_KEY).expect("hex key"));
-    format!("{COOKIE_NAME}={}", signer.sign(&id))
+    format!("{COOKIE_NAME}={}", signer.sign(id))
 }
 
 /// Serves stand-ins for Discord's token and identity endpoints on a local port, for the life of the runtime.
@@ -181,7 +188,8 @@ pub async fn start_discord() -> DiscordEndpoints {
         let field = |name: &str| form.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
         let client_ok = field("client_id") == Some("test-client") && field("client_secret") == Some("test-secret");
         let access_token = match (field("grant_type"), field("code"), field("refresh_token")) {
-            (Some("authorization_code"), Some(TOKEN_OUTAGE_CODE), _) => {
+            (Some("authorization_code"), Some(TOKEN_OUTAGE_CODE), _)
+            | (Some("refresh_token"), _, Some(REFRESH_OUTAGE_TOKEN)) => {
                 return (StatusCode::SERVICE_UNAVAILABLE, axum::Json(Value::Null));
             }
             (Some("authorization_code"), Some(GOOD_CODE), _) | (Some("refresh_token"), _, Some(GOOD_REFRESH_TOKEN))

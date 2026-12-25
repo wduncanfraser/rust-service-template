@@ -6,7 +6,8 @@ use serde_json::Value;
 use axum::http::Method;
 
 use crate::http_support::{
-    COOKIE_NAME, DISCORD_USER, GOOD_CODE, GOOD_REFRESH_TOKEN, IDENTITY_OUTAGE_CODE, TOKEN_OUTAGE_CODE, session_cookie,
+    COOKIE_NAME, DISCORD_USER, GOOD_CODE, GOOD_REFRESH_TOKEN, IDENTITY_OUTAGE_CODE, REFRESH_OUTAGE_TOKEN,
+    TOKEN_OUTAGE_CODE, session_cookie,
 };
 use crate::support::{Test, TestContext, tests, user};
 
@@ -25,6 +26,7 @@ pub fn tests() -> Vec<Test> {
         get_logout_does_not_end_the_session,
         sessions_near_expiry_are_refreshed,
         failed_refresh_requires_signing_in_again,
+        refresh_that_cannot_reach_discord_keeps_the_session,
     )
 }
 
@@ -226,4 +228,15 @@ async fn failed_refresh_requires_signing_in_again(cx: TestContext) {
         let response = cx.anonymous().with_cookie(cookie).get("/api/v1/todo-lists").await;
         assert_eq!(response.status, 401, "{refresh_token:?}: {response:?}");
     }
+}
+
+/// The session is still valid, so a Discord outage doesn't sign the user out: the next request tries again.
+async fn refresh_that_cannot_reach_discord_keeps_the_session(cx: TestContext) {
+    let cookie = session_cookie(&cx.sessions(), &user(), TimeDelta::hours(2), Some(REFRESH_OUTAGE_TOKEN)).await;
+    let response = cx.anonymous().with_cookie(cookie).get("/api/v1/todo-lists").await;
+    assert_eq!(response.status, 200, "{response:?}");
+    assert!(
+        response.set_cookie(COOKIE_NAME).is_none(),
+        "not refreshed, so not re-issued: {response:?}"
+    );
 }

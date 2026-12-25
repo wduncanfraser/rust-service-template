@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::discord::DiscordProvider;
 use super::session::{Signer, UserSession, random_token};
-use super::store::SessionStore;
+use super::store::{SessionStore, SessionStoreError};
 use crate::config;
 use crate::core::error::ErrorChain;
 use crate::http::problem::Problem;
@@ -80,33 +80,51 @@ impl Authenticator {
     }
 
     /// The session the request's cookie names, if it is signed, stored and not expired. A session close to
-    /// expiry is refreshed first; `Some((session, true))` means it was, and the cookie needs re-issuing.
-    async fn valid_session(&self, jar: &CookieJar) -> Option<(String, UserSession, bool)> {
-        let cookie = jar.get(&self.inner.cookie_name)?;
-        let id = self.inner.signer.verify(cookie.value())?.to_owned();
-        let session = match self.inner.store.read(&id).await {
-            Ok(session) => session?,
-            Err(error) => {
-                tracing::error!(error = %error, "read session failed");
-                return None;
-            }
+    /// expiry is refreshed first; `Some((id, session, true))` means it was, and the cookie needs re-issuing. If
+    /// Discord can't be reached for the refresh, the session is still valid: it's used as it is, and the next
+    /// request tries again.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the session store can't be read or written. That's an outage, not a missing session.
+    async fn valid_session(&self, jar: &CookieJar) -> Result<Option<(String, UserSession, bool)>, SessionStoreError> {
+        let Some(id) = jar
+            .get(&self.inner.cookie_name)
+            .and_then(|cookie| self.inner.signer.verify(cookie.value()))
+            .map(str::to_owned)
+        else {
+            return Ok(None);
+        };
+        let Some(session) = self.inner.store.read(&id).await? else {
+            return Ok(None);
         };
         if !session.expired_or_expiring_soon(Utc::now()) {
-            return Some((id, session, false));
+            return Ok(Some((id, session, false)));
         }
-        session.refresh_token.as_ref()?;
+        if session.refresh_token.is_none() {
+            return Ok(None);
+        }
         let refreshed = match self.inner.provider.refresh(&session).await {
             Ok(refreshed) => refreshed,
+            Err(error) if error.is_unavailable() => {
+                tracing::warn!(
+                    user_id = session.user_id,
+                    error = %ErrorChain(&error),
+                    "token refresh failed, Discord unavailable: keeping the session"
+                );
+                return Ok(Some((id, session, false)));
+            }
             Err(error) => {
-                tracing::warn!(user_id = session.user_id, error = %error, "token refresh failed, re-authentication required");
-                return None;
+                tracing::warn!(
+                    user_id = session.user_id,
+                    error = %ErrorChain(&error),
+                    "token refresh failed, re-authentication required"
+                );
+                return Ok(None);
             }
         };
-        if let Err(error) = self.inner.store.write(&id, &refreshed).await {
-            tracing::error!(error = %error, "store refreshed session failed");
-            return None;
-        }
-        Some((id, refreshed, true))
+        self.inner.store.write(&id, &refreshed).await?;
+        Ok(Some((id, refreshed, true)))
     }
 
     fn session_cookie(&self, id: &str, session: &UserSession) -> Cookie<'static> {
@@ -132,16 +150,19 @@ impl Authenticator {
 
 /// Lets a request through only with a valid session, making its user available to handlers
 /// ([`current_user`]); anything else gets a 401 Problem Details, which a frontend can act on (a redirect would send
-/// its `fetch` into the provider's login page). A session close to expiry is refreshed first, and if that fails
-/// the user has to sign in again.
+/// its `fetch` into the provider's login page). A session close to expiry is refreshed first. If Discord refuses
+/// the refresh, the user has to sign in again; if it can't be reached, the session is used as it is. A session store
+/// that fails is a 500, so an outage isn't mistaken for being signed out.
 pub async fn require_session(
     State(authenticator): State<Authenticator>,
     jar: CookieJar,
     request: Request,
     next: Next,
 ) -> Response {
-    let Some((id, session, refreshed)) = authenticator.valid_session(&jar).await else {
-        return Problem::authentication_required().into_response();
+    let (id, session, refreshed) = match authenticator.valid_session(&jar).await {
+        Ok(Some(valid)) => valid,
+        Ok(None) => return Problem::authentication_required().into_response(),
+        Err(error) => return Problem::unexpected(&error).into_response(),
     };
     let response = CURRENT_USER.scope(session.user_id.clone(), next.run(request)).await;
     if refreshed {
@@ -211,7 +232,7 @@ async fn logout(State(authenticator): State<Authenticator>, jar: CookieJar) -> R
     if let Some(id) = id
         && let Err(error) = authenticator.inner.store.invalidate(&id).await
     {
-        tracing::error!(error = %error, "invalidate session failed");
+        tracing::error!(error = %ErrorChain(&error), "invalidate session failed");
     }
     let jar = jar.add(authenticator.removal(&authenticator.inner.cookie_name));
     (jar, StatusCode::NO_CONTENT).into_response()

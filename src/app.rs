@@ -8,6 +8,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 
@@ -75,7 +76,9 @@ impl AppState {
         // Connects on first use, so the service starts while Redis is down.
         let redis = ConnectionManager::new_lazy_with_config(
             redis::Client::open(config.redis.url())?,
-            ConnectionManagerConfig::default(),
+            ConnectionManagerConfig::default()
+                .set_connection_timeout(Some(REDIS_CONNECT_TIMEOUT))
+                .set_response_timeout(Some(REDIS_RESPONSE_TIMEOUT)),
         )?;
         let provider = DiscordProvider::new(&config.authentication.oauth, DiscordEndpoints::default())?;
         let jobs = Worker::new(
@@ -134,6 +137,11 @@ pub fn router(state: AppState) -> Router {
         .layer(from_fn(request_id))
         .layer(from_fn_with_state(request_metrics, telemetry::http::trace))
 }
+
+/// How long a Redis connection attempt may take.
+const REDIS_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a Redis command waits for its answer.
+const REDIS_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Allows each configured origin.
 fn cors(config: &config::Cors) -> CorsLayer {

@@ -14,7 +14,8 @@ use crate::core::repository::{
 };
 use crate::todo::domain::{Todo, TodoFilter, TodoForSave};
 
-/// One page of the todos in the given lists, oldest first, narrowed by `filter`.
+/// One page of the todos in the given lists, narrowed by `filter`, oldest first (then by id, so rows created together
+/// keep one order).
 ///
 /// The filter is a nullable parameter (`$2::bool IS NULL OR ...`), which keeps the query static and
 /// checked at compile time. For a search with many optional criteria, build the query with
@@ -38,7 +39,7 @@ pub async fn list_in_lists(
     request: PageRequest,
 ) -> RepositoryResult<Page<Todo>> {
     if list_ids.is_empty() {
-        return Ok(Page::empty(request));
+        return Ok(Page::empty(request, 0));
     }
     let count = sqlx::query_scalar!(
         "SELECT count(*) FROM todo
@@ -48,12 +49,16 @@ pub async fn list_in_lists(
     )
     .fetch_one(&mut *conn)
     .await?;
+    let total_rows = total_rows(count);
+    if request.is_past(total_rows) {
+        return Ok(Page::empty(request, total_rows));
+    }
     let data = sqlx::query_as!(
         Todo,
         "SELECT id, name, completed_at, todo_list_id, created_by_user_id, created_at, updated_at, version
          FROM todo
          WHERE todo_list_id = ANY($1) AND ($2::bool IS NULL OR (completed_at IS NOT NULL) = $2)
-         ORDER BY created_at ASC
+         ORDER BY created_at ASC, id ASC
          LIMIT $3 OFFSET $4",
         list_ids,
         filter.completed,
@@ -65,7 +70,7 @@ pub async fn list_in_lists(
     Ok(Page {
         data,
         request,
-        total_rows: total_rows(count),
+        total_rows,
     })
 }
 

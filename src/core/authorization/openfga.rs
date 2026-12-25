@@ -7,6 +7,7 @@ use openfga_client::client::{
 };
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use openfga_client::tonic::metadata::{MetadataKey, MetadataMap, MetadataValue};
 use openfga_client::tonic::service::Interceptor;
@@ -25,6 +26,11 @@ use super::{
 use crate::config;
 use crate::telemetry::http::inject_current_context;
 
+/// How long connecting to OpenFGA may take. tonic has no timeouts of its own, so an OpenFGA that doesn't answer would
+/// otherwise hold the request.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long one call to OpenFGA may take.
+const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// OpenFGA's default cap on tuples per write request (`OPENFGA_MAX_TUPLES_PER_WRITE`). Cleanup can exceed
 /// it, so [`AuthorizationService::delete_all_tuples_for`] deletes in chunks of this size.
 const MAX_TUPLES_PER_WRITE: usize = 100;
@@ -111,11 +117,13 @@ impl OpenFgaAuthorizationService {
     ///
     /// Fails if the URL is invalid.
     pub fn new(config: &config::OpenFga) -> Result<Self, OpenFgaSetupError> {
-        let endpoint =
-            Endpoint::from_shared(config.api_url.clone()).map_err(|source| OpenFgaSetupError::InvalidUrl {
+        let endpoint = Endpoint::from_shared(config.api_url.clone())
+            .map_err(|source| OpenFgaSetupError::InvalidUrl {
                 url: config.api_url.clone(),
                 source,
-            })?;
+            })?
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(CALL_TIMEOUT);
         Ok(Self {
             service: OpenFgaServiceClient::with_interceptor(endpoint.connect_lazy(), TraceContext),
             store_name: config.store_name.clone(),

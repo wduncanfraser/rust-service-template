@@ -113,7 +113,10 @@ impl DiscordProvider {
     ///
     /// Fails if the HTTP client can't be built (no TLS backend).
     pub fn new(config: &config::OAuth, endpoints: DiscordEndpoints) -> Result<Self, reqwest::Error> {
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?;
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(10))
+            .build()?;
         Ok(Self {
             client,
             endpoints,

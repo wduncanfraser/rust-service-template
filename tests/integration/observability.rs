@@ -49,6 +49,7 @@ async fn starts_while_dependencies_are_down(cx: TestContext) {
         match name {
             "AUTHENTICATION_OAUTH_CLIENTID" | "AUTHENTICATION_OAUTH_CLIENTSECRET" => "x",
             "AUTHENTICATION_SESSIONSIGNINGKEY" => crate::http_support::SIGNING_KEY,
+            "AUTHENTICATION_SESSIONCOOKIENAME" => crate::http_support::COOKIE_NAME,
             "DATABASE_URL" => "postgres://127.0.0.1:1/todo?connect_timeout=1",
             "REDIS_HOST" | "OPENFGA_STORENAME" => "127.0.0.1",
             "REDIS_PORT" => "1",
@@ -73,6 +74,13 @@ async fn starts_while_dependencies_are_down(cx: TestContext) {
     for name in ["postgres", "redis", "openfga"] {
         assert_eq!(response.body["details"][name]["status"], "down", "{name}: {response:?}");
     }
+
+    // A session can't be checked while Redis is down: that's an outage (a 500), not a signed-out user (a 401).
+    let response = client
+        .with_cookie(crate::http_support::signed_cookie("some-session"))
+        .get("/api/v1/todo-lists")
+        .await;
+    response.assert_problem(500, "server-error");
 }
 
 async fn metrics_cover_http_database_and_pool(cx: TestContext) {
