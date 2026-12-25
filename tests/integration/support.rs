@@ -86,7 +86,7 @@ impl TestContext {
             ("AUTHENTICATION_OAUTH_CLIENTID", "test-client"),
             ("AUTHENTICATION_OAUTH_CLIENTSECRET", "test-secret"),
             ("AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL", "http://localhost:5173/"),
-            ("CORS_ALLOWEDHOSTS", "localhost:5173"),
+            ("CORS_ALLOWEDORIGINS", "http://localhost:5173"),
         ];
         let config = Config::from_lookup(|name| {
             vars.iter()

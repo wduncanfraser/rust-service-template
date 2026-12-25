@@ -14,7 +14,7 @@ services:
       # The service talks to OpenFGA over gRPC.
       OPENFGA_APIURL: http://openfga:8081
       AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL: http://localhost:80/
-      CORS_ALLOWEDHOSTS: localhost:5173
+      CORS_ALLOWEDORIGINS: http://localhost:5173
       # Tracing is instrumented but export is off by default (see src/telemetry). To send traces to an OTLP
       # backend, set OTEL_TRACES_EXPORTER=otlp and OTEL_EXPORTER_OTLP_ENDPOINT. Metrics are scraped on /metrics;
       # OTEL_METRICS_EXPORTER=otlp pushes them instead.

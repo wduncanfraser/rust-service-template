@@ -135,13 +135,12 @@ pub fn router(state: AppState) -> Router {
         .layer(from_fn_with_state(request_metrics, telemetry::http::trace))
 }
 
-/// Allows the `http` and `https` origin of each allowed host.
+/// Allows each configured origin.
 fn cors(config: &config::Cors) -> CorsLayer {
     let origins: Vec<HeaderValue> = config
-        .allowed_hosts
+        .allowed_origins
         .iter()
-        .flat_map(|host| [format!("http://{host}"), format!("https://{host}")])
-        .filter_map(|origin| HeaderValue::from_str(&origin).ok())
+        .filter_map(|origin| HeaderValue::from_str(origin).ok())
         .collect();
     // Credentials: the session is a cookie, so a cross-origin call can't authenticate without them. A request from
     // any other origin is still served, without CORS headers: the browser enforces CORS, and a non-browser client
@@ -153,8 +152,12 @@ fn cors(config: &config::Cors) -> CorsLayer {
         .allow_headers([
             header::CONTENT_TYPE,
             header::AUTHORIZATION,
+            header::IF_MATCH,
+            HeaderName::from_static("idempotency-key"),
             HeaderName::from_static("x-request-id"),
         ])
+        // The version for the next If-Match, and the id to quote in a report.
+        .expose_headers([header::ETAG, HeaderName::from_static("x-request-id")])
 }
 
 #[cfg(test)]
@@ -168,11 +171,11 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn with_no_hosts_configured_no_origin_gets_cors_headers() {
+    async fn with_no_origins_configured_no_origin_gets_cors_headers() {
         let app = Router::new()
             .route("/", get(|| async { "ok" }))
             .layer(cors(&config::Cors {
-                allowed_hosts: Vec::new(),
+                allowed_origins: Vec::new(),
             }));
         let request = Request::get("/")
             .header(header::ORIGIN, "http://localhost:5173")
