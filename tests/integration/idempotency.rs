@@ -5,6 +5,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Method, Request, header};
 use rust_service_template::core::idempotency::{self, Idempotency, IdempotencyError, Key, Outcome, Response};
+use rust_service_template::core::jobs::JobHandler;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -22,6 +23,7 @@ pub fn tests() -> Vec<Test> {
         concurrent_requests_create_once,
         waits_for_the_transaction_holding_the_key,
         expired_key_is_taken_over_and_purged,
+        purge_deletes_more_than_one_batch,
         key_length_is_validated,
     ]
 }
@@ -201,6 +203,29 @@ async fn expired_key_is_taken_over_and_purged(cx: TestContext) {
 
     expire(&cx, "old").await;
     cx.run_due_jobs().await;
+
+    let keys: Vec<String> = sqlx::query_scalar("SELECT key FROM idempotency_key")
+        .fetch_all(&cx.pool)
+        .await
+        .expect("keys");
+    assert_eq!(keys, ["live"]);
+}
+
+async fn purge_deletes_more_than_one_batch(cx: TestContext) {
+    // 2,500 expired keys: more than two batches. Plus one live key, which stays.
+    sqlx::query(
+        "INSERT INTO idempotency_key (user_id, key, fingerprint, created_at)
+         SELECT 'purge-user', 'expired-' || n, 'f', now() - interval '25 hours' FROM generate_series(1, 2500) AS n
+         UNION ALL SELECT 'purge-user', 'live', 'f', now()",
+    )
+    .execute(&cx.pool)
+    .await
+    .expect("insert");
+
+    idempotency::PurgeJobHandler::new(cx.pool.clone(), Duration::from_hours(24))
+        .handle(serde_json::Value::Null)
+        .await
+        .expect("purge");
 
     let keys: Vec<String> = sqlx::query_scalar("SELECT key FROM idempotency_key")
         .fetch_all(&cx.pool)

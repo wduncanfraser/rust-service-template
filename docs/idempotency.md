@@ -19,7 +19,7 @@ add it to.
   `idempotency-key-reused`. Its error item names the header.
 - **Per user.** Keys belong to the signed-in user, so two users' identical keys don't collide.
 - **Expiry.** A key is remembered for `IDEMPOTENCY_TTL` (default `24h`). After that it's new again, and a retry creates
-  again. The hourly `idempotency.purge_expired` job deletes expired keys.
+  again. The hourly `idempotency.purge_expired` job deletes expired keys, in batches of 1,000 until none are left.
 - **Failures aren't stored.** A request that fails (a 404, a 500, a validation error) stores nothing, so its key can be
   retried.
 - **Checks still apply.** Validation and the permission check run before the key is looked up, as for any create. A

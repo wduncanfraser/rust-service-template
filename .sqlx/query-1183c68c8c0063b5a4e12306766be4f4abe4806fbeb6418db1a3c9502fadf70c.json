@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM idempotency_key\n             WHERE (user_id, key) IN (\n                 SELECT user_id, key FROM idempotency_key\n                  WHERE created_at <= now() - make_interval(secs => $1::float8)\n                  LIMIT $2\n             )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1183c68c8c0063b5a4e12306766be4f4abe4806fbeb6418db1a3c9502fadf70c"
+}

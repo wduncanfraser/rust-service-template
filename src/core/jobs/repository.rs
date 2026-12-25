@@ -9,6 +9,10 @@ use sqlx::PgConnection;
 use super::{ClaimedJob, Kind, KindStats};
 use crate::core::repository::RepositoryResult;
 
+/// The most rows one purge statement deletes. A purge repeats it until fewer are left, so a large backlog never makes
+/// one statement long enough to hit `statement_timeout`.
+pub(super) const PURGE_BATCH: i64 = 1000;
+
 /// Inserts a job of `kind` with `payload`.
 #[tracing::instrument(
     name = "INSERT job",
@@ -156,9 +160,10 @@ pub(super) async fn stats(conn: &mut PgConnection) -> RepositoryResult<Vec<KindS
     Ok(stats)
 }
 
-/// Deletes jobs untouched for `older_than` that are dead, or whose kind isn't one of `registered_kinds`.
+/// Deletes up to [`PURGE_BATCH`] jobs untouched for `older_than` that are dead, or whose kind isn't one of
+/// `registered_kinds`.
 ///
-/// Returns the number deleted.
+/// Returns the number deleted: fewer than a batch means none are left.
 #[tracing::instrument(
     name = "DELETE job",
     skip_all,
@@ -171,10 +176,15 @@ pub(super) async fn purge(
 ) -> RepositoryResult<u64> {
     let purged = sqlx::query!(
         "DELETE FROM job
-             WHERE updated_at < now() - make_interval(secs => $1::float8)
-               AND (attempts >= max_attempts OR kind <> ALL($2::text[]))",
+             WHERE id IN (
+                 SELECT id FROM job
+                  WHERE updated_at < now() - make_interval(secs => $1::float8)
+                    AND (attempts >= max_attempts OR kind <> ALL($2::text[]))
+                  LIMIT $3
+             )",
         older_than.as_secs_f64(),
         registered_kinds,
+        PURGE_BATCH,
     )
     .execute(conn)
     .await?

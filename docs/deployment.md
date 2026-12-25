@@ -65,3 +65,8 @@ migrating.
   its transaction (`SET LOCAL statement_timeout = '10min'`) instead of loosening the default for every request.
 
 What the endpoints check is in [Observability](observability.md#health).
+
+## Metrics
+
+`/metrics` is served on the API's port, without authentication. Don't route it through the public ingress: let
+Prometheus scrape the pod directly. Then only what runs inside the cluster can read the service's metrics.

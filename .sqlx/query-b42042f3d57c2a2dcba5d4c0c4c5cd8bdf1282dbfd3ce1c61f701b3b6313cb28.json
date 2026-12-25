@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM job\n             WHERE id IN (\n                 SELECT id FROM job\n                  WHERE updated_at < now() - make_interval(secs => $1::float8)\n                    AND (attempts >= max_attempts OR kind <> ALL($2::text[]))\n                  LIMIT $3\n             )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b42042f3d57c2a2dcba5d4c0c4c5cd8bdf1282dbfd3ce1c61f701b3b6313cb28"
+}

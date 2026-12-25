@@ -22,6 +22,7 @@ pub fn tests() -> Vec<Test> {
         recurring_job_has_one_row_rescheduled_after_each_run,
         sampling_the_queue_reports_due_dead_and_lag_per_kind,
         purge_deletes_only_dead_and_orphaned_jobs_past_retention,
+        purge_deletes_more_than_one_batch,
     ]
 }
 
@@ -369,4 +370,32 @@ async fn purge_deletes_only_dead_and_orphaned_jobs_past_retention(cx: TestContex
             ("test.removed".to_owned(), false, false),
         ]
     );
+}
+
+async fn purge_deletes_more_than_one_batch(cx: TestContext) {
+    // 2,500 dead jobs past retention: more than two batches.
+    sqlx::query(
+        "INSERT INTO job (kind, payload, attempts, updated_at)
+         SELECT $1, '{}'::jsonb, 20, now() - interval '2 days' FROM generate_series(1, 2500)",
+    )
+    .bind(FLAKY.name)
+    .execute(&cx.pool)
+    .await
+    .expect("insert dead");
+    // A live job, which stays.
+    sqlx::query("INSERT INTO job (kind, payload, updated_at) VALUES ($1, '{}'::jsonb, now() - interval '2 days')")
+        .bind(FLAKY.name)
+        .execute(&cx.pool)
+        .await
+        .expect("insert live");
+
+    let kinds = vec![FLAKY.name.to_owned(), jobs::PURGE_KIND.name.to_owned()];
+    let purge = PurgeJobHandler::new(cx.pool.clone(), Duration::from_hours(24), kinds);
+    purge.handle(Value::Null).await.expect("purge");
+
+    let left: Vec<i32> = sqlx::query_scalar("SELECT attempts FROM job")
+        .fetch_all(&cx.pool)
+        .await
+        .expect("jobs");
+    assert_eq!(left, [0]);
 }
