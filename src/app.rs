@@ -71,7 +71,7 @@ impl AppState {
         let pool = database::pool(&config.database)?;
         let openfga = OpenFgaAuthorizationService::new(&config.openfga)?;
         let authorization = Arc::new(openfga.clone());
-        let redis = session_store_connection(redis::Client::open(config.redis.url())?)?;
+        let redis = session_store_connection(redis::Client::open(config.redis.connection_info()?)?)?;
         let provider = DiscordProvider::new(&config.authentication.oauth, DiscordEndpoints::default())?;
         let jobs = Worker::new(
             pool.clone(),

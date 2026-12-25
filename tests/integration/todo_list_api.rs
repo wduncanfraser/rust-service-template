@@ -284,6 +284,12 @@ async fn unknown_routes_are_problem_404(cx: TestContext) {
         .get("/api/v1/nothing-here")
         .await
         .assert_problem(404, "not-found");
+    // A trailing slash makes another path, not another method's.
+    client.get(&format!("{LISTS}/")).await.assert_problem(404, "not-found");
+    client
+        .send(Method::DELETE, &format!("{LISTS}/{}/", Uuid::new_v4()), None)
+        .await
+        .assert_problem(404, "not-found");
 }
 
 async fn request_ids_are_echoed(cx: TestContext) {
