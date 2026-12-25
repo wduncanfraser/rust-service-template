@@ -27,7 +27,7 @@ pub fn tests() -> Vec<Test> {
         request_ids_are_echoed,
         wrong_methods_are_problem_405,
         request_bodies_are_capped,
-        cors_allows_the_configured_hosts,
+        cors_allows_the_configured_origins,
     )
 }
 
@@ -326,30 +326,56 @@ async fn wrong_methods_are_problem_405(cx: TestContext) {
     assert_eq!(response.header("allow"), "GET,HEAD,POST");
 }
 
-async fn cors_allows_the_configured_hosts(cx: TestContext) {
+async fn cors_allows_the_configured_origins(cx: TestContext) {
     let preflight = |origin: &str| {
         Request::options(LISTS)
             .header("origin", origin)
             .header("access-control-request-method", "PUT")
+            .header(
+                "access-control-request-headers",
+                "content-type,idempotency-key,if-match,x-request-id",
+            )
             .body(Body::empty())
             .expect("request")
     };
     let client = cx.anonymous();
-    for origin in ["http://localhost:5173", "https://localhost:5173"] {
-        let response = client.request(preflight(origin)).await;
-        assert_eq!(response.header("access-control-allow-origin"), origin, "{response:?}");
-        assert_eq!(
-            response.header("access-control-allow-credentials"),
-            "true",
-            "{response:?}"
-        );
-        assert!(
-            response.header("access-control-allow-methods").contains("PUT"),
-            "{response:?}"
-        );
-    }
+    let response = client.request(preflight("http://localhost:5173")).await;
+    assert_eq!(
+        response.header("access-control-allow-origin"),
+        "http://localhost:5173",
+        "{response:?}"
+    );
+    assert_eq!(
+        response.header("access-control-allow-credentials"),
+        "true",
+        "{response:?}"
+    );
+    assert!(
+        response.header("access-control-allow-methods").contains("PUT"),
+        "{response:?}"
+    );
+    assert_eq!(
+        response.header("access-control-allow-headers"),
+        "content-type,authorization,if-match,idempotency-key,x-request-id",
+        "{response:?}"
+    );
+    // The same host over the other scheme isn't allowed.
+    let https = client.request(preflight("https://localhost:5173")).await;
+    assert_eq!(https.header("access-control-allow-origin"), "", "{https:?}");
     let other = client.request(preflight("https://evil.example")).await;
     assert_eq!(other.header("access-control-allow-origin"), "", "{other:?}");
+
+    // An allowed origin can read the ETag and the request id.
+    let request = Request::get("/health/live")
+        .header("origin", "http://localhost:5173")
+        .body(Body::empty())
+        .expect("request");
+    let response = client.request(request).await;
+    assert_eq!(
+        response.header("access-control-expose-headers"),
+        "etag,x-request-id",
+        "{response:?}"
+    );
 
     // A request from another origin is served, without CORS headers: the browser enforces CORS.
     let request = Request::get("/health/live")
