@@ -104,7 +104,8 @@ pub trait JobHandler: Send + Sync + fmt::Debug {
     fn kind(&self) -> Kind;
 
     /// How often a recurring kind runs, or `None` for a kind that's enqueued. A recurring kind has one row, created
-    /// at startup, which a worker reschedules after each run, failed or not: it never dies.
+    /// at startup, which a worker reschedules after each run, failed or not. Its runs aren't counted as attempts, so it
+    /// never dies, even if a run is never recorded.
     fn interval(&self) -> Option<Duration> {
         None
     }

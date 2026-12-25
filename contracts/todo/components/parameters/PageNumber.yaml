@@ -4,6 +4,7 @@ in: query
 required: false
 schema:
   type: integer
+  format: int64
   minimum: 1
   default: 1
 description: The page number of results to return.

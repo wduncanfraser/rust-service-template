@@ -157,6 +157,26 @@ impl TestContext {
         self.jobs().run_due(100).await
     }
 
+    /// Waits until a statement starting with `prefix` is waiting on a lock in this test's database.
+    pub async fn wait_until_blocked(&self, prefix: &str) {
+        for _ in 0..500 {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM pg_stat_activity
+                                 WHERE datname = current_database() AND wait_event_type = 'Lock'
+                                   AND query LIKE $1 || '%')",
+            )
+            .bind(prefix)
+            .fetch_one(&self.pool)
+            .await
+            .expect("pg_stat_activity");
+            if blocked {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("no statement starting with {prefix:?} waited on a lock");
+    }
+
     /// How many jobs of `kind` exist, due or not.
     pub async fn job_count(&self, kind: Kind) -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM job WHERE kind = $1")

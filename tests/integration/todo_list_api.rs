@@ -138,9 +138,11 @@ async fn lists_are_paged(cx: TestContext) {
 
     // A page past the last is empty, however far past.
     for path in [LISTS, "/api/v1/todos"] {
-        let far = client.get(&format!("{path}?pageSize=2&page=2147483647")).await;
-        assert_eq!(far.status, 200, "{path}: {far:?}");
-        assert_eq!(far.body["data"], json!([]), "{path}: {far:?}");
+        for far_page in ["2147483647", "4294967296", "9223372036854775807"] {
+            let far = client.get(&format!("{path}?pageSize=2&page={far_page}")).await;
+            assert_eq!(far.status, 200, "{path} page {far_page}: {far:?}");
+            assert_eq!(far.body["data"], json!([]), "{path} page {far_page}: {far:?}");
+        }
     }
     let far = client.get(&format!("{LISTS}?pageSize=2&page=2147483647")).await;
     assert_eq!(far.body["pagination"]["totalPages"], 2, "{far:?}");

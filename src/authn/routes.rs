@@ -99,11 +99,13 @@ impl Authenticator {
         let Some(session) = self.inner.store.read(&id).await? else {
             return Ok(None);
         };
-        if !session.expired_or_expiring_soon(Utc::now()) {
+        let now = Utc::now();
+        if !session.expired_or_expiring_soon(now) {
             return Ok(Some((id, session, false)));
         }
         if session.refresh_token.is_none() {
-            return Ok(None);
+            // It can't be refreshed, but it's valid until it expires.
+            return Ok((session.expiration > now).then_some((id, session, false)));
         }
         let refreshed = match self.inner.provider.refresh(&session).await {
             Ok(refreshed) => refreshed,
@@ -253,16 +255,19 @@ async fn callback(
 /// Ends the session, if there is one, and clears its cookie. It's a POST so another site can't sign the user out:
 /// `SameSite=Lax` sends the cookie on a cross-site GET navigation, not on a POST. A frontend calls it with `fetch` and
 /// routes the user itself.
+///
+/// If the session can't be deleted, it's a 500: the session may still be valid, so the user isn't signed out, and the
+/// client can try again. The cookie is cleared either way.
 async fn logout(State(authenticator): State<Authenticator>, jar: CookieJar) -> Response {
     let id = jar
         .get(&authenticator.inner.cookie_name)
         .and_then(|cookie| authenticator.inner.signer.verify(cookie.value()).map(str::to_owned));
+    let jar = jar.add(authenticator.removal(&authenticator.inner.cookie_name));
     if let Some(id) = id
         && let Err(error) = authenticator.inner.store.invalidate(&id).await
     {
-        tracing::error!(error = %ErrorChain(&error), "invalidate session failed");
+        return (jar, Problem::unexpected(&error)).into_response();
     }
-    let jar = jar.add(authenticator.removal(&authenticator.inner.cookie_name));
     (jar, StatusCode::NO_CONTENT).into_response()
 }
 

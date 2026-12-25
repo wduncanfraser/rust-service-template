@@ -65,7 +65,10 @@ pub(super) async fn claim(
     let jobs = sqlx::query_as!(
         ClaimedJob,
         "UPDATE job
-             SET locked_until = now() + make_interval(secs => $1::float8), attempts = attempts + 1
+             SET locked_until = now() + make_interval(secs => $1::float8),
+                 -- A recurring row (it has a unique_key) isn't counted: it's rescheduled after every run, so it never
+                 -- reaches max_attempts and dies, even if runs are never recorded (a killed pod, a failed write).
+                 attempts = CASE WHEN unique_key IS NULL THEN attempts + 1 ELSE attempts END
              WHERE id IN (
                  SELECT j.id FROM job j
                  WHERE j.kind = ANY($2::text[])
@@ -181,7 +184,11 @@ pub(super) async fn purge(
                   WHERE updated_at < now() - make_interval(secs => $1::float8)
                     AND (attempts >= max_attempts OR kind <> ALL($2::text[]))
                   LIMIT $3
-             )",
+             )
+               -- Repeated, so the recheck after waiting on a row's lock applies them to the row as it is now: a dead
+               -- job retried by hand in the meantime stays.
+               AND updated_at < now() - make_interval(secs => $1::float8)
+               AND (attempts >= max_attempts OR kind <> ALL($2::text[]))",
         older_than.as_secs_f64(),
         registered_kinds,
         PURGE_BATCH,

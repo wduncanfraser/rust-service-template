@@ -26,9 +26,9 @@ Valkey, through redis-rs. The browser holds only the session's id, in a signed c
 - **Lifetime.** A session expires with the user's Discord token. The cookie's `Max-Age` runs until the session expires,
   and it's re-sent with the new expiry after a refresh.
 - **Refresh.** Within a day of expiry, the next request refreshes the tokens with Discord and re-sends the cookie. If
-  Discord refuses the refresh, or the session has no refresh token, the request is a 401 and the user signs in again. If
-  Discord can't be reached, the session is still valid: the request goes ahead with it, and the next one tries the
-  refresh again.
+  Discord refuses the refresh, the request is a 401 and the user signs in again. A session with no refresh token is
+  used until it expires, then the user signs in again. If Discord can't be reached, the session is still valid: the
+  request goes ahead with it, and the next one tries the refresh again.
 - **Several requests at once.** A page often sends several requests together, and each one refreshes a session close
   to expiry. A provider that accepts a refresh token only once refuses all but the first. So after a refusal, the
   session is read again: if another request has already refreshed it, the request uses that session instead of
@@ -49,7 +49,8 @@ The service never redirects to `/login`. A frontend sends the user there itself,
 - **`GET /sessions`** lists the user's live sessions as `{userId, expiration}`.
 - **`POST /logout`** deletes the session and its cookie and answers 204, with or without a session. It's a POST so
   another site can't sign a user out: `SameSite=Lax` sends the cookie on a cross-site GET navigation, but not on a POST.
-  A frontend calls it with `fetch` and then routes the user itself.
+  A frontend calls it with `fetch` and then routes the user itself. If the session can't be deleted, it's a 500: the
+  session may still be valid, so the client should try again. The cookie is cleared either way.
 
 Signing in locally needs a Discord application; see [Running Locally](../README.md#running-locally). The cookie,
 provider and redirect settings are in [Configuration](../README.md#configuration).

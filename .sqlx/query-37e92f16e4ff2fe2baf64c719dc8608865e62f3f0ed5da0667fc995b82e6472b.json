@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE job\n             SET locked_until = now() + make_interval(secs => $1::float8), attempts = attempts + 1\n             WHERE id IN (\n                 SELECT j.id FROM job j\n                 WHERE j.kind = ANY($2::text[])\n                   AND j.run_at <= now()\n                   AND j.attempts < j.max_attempts\n                   AND (j.locked_until IS NULL OR j.locked_until < now())\n                 ORDER BY j.run_at\n                 LIMIT $3\n                 FOR UPDATE SKIP LOCKED\n             )\n             RETURNING id, kind, payload, attempts, max_attempts, locked_until",
+  "query": "UPDATE job\n             SET locked_until = now() + make_interval(secs => $1::float8),\n                 -- A recurring row (it has a unique_key) isn't counted: it's rescheduled after every run, so it never\n                 -- reaches max_attempts and dies, even if runs are never recorded (a killed pod, a failed write).\n                 attempts = CASE WHEN unique_key IS NULL THEN attempts + 1 ELSE attempts END\n             WHERE id IN (\n                 SELECT j.id FROM job j\n                 WHERE j.kind = ANY($2::text[])\n                   AND j.run_at <= now()\n                   AND j.attempts < j.max_attempts\n                   AND (j.locked_until IS NULL OR j.locked_until < now())\n                 ORDER BY j.run_at\n                 LIMIT $3\n                 FOR UPDATE SKIP LOCKED\n             )\n             RETURNING id, kind, payload, attempts, max_attempts, locked_until",
   "describe": {
     "columns": [
       {
@@ -86,5 +86,5 @@
       true
     ]
   },
-  "hash": "22d56c8a5cc02e5a30b48c26095f209d88a399f885a0942334f6c4daefa55c26"
+  "hash": "37e92f16e4ff2fe2baf64c719dc8608865e62f3f0ed5da0667fc995b82e6472b"
 }

@@ -76,11 +76,20 @@ async fn starts_while_dependencies_are_down(cx: TestContext) {
     }
 
     // A session can't be checked while Redis is down: that's an outage (a 500), not a signed-out user (a 401).
-    let response = client
-        .with_cookie(crate::http_support::signed_cookie("some-session"))
-        .get("/api/v1/todo-lists")
-        .await;
+    let client = client.with_cookie(crate::http_support::signed_cookie("some-session"));
+    let response = client.get("/api/v1/todo-lists").await;
     response.assert_problem(500, "server-error");
+
+    // Nor can the session be deleted. The user may still be signed in, so that's a 500 too, but the cookie goes.
+    let response = client.send(axum::http::Method::POST, "/logout", None).await;
+    response.assert_problem(500, "server-error");
+    assert!(
+        response
+            .set_cookie(crate::http_support::COOKIE_NAME)
+            .expect("cleared")
+            .contains("Max-Age=0"),
+        "{response:?}"
+    );
 }
 
 async fn metrics_cover_http_database_and_pool(cx: TestContext) {

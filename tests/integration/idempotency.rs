@@ -24,6 +24,7 @@ pub fn tests() -> Vec<Test> {
         waits_for_the_transaction_holding_the_key,
         expired_key_is_taken_over_and_purged,
         purge_deletes_more_than_one_batch,
+        purge_keeps_a_key_taken_over_while_it_waited,
         key_length_is_validated,
     ]
 }
@@ -250,4 +251,28 @@ async fn key_length_is_validated(cx: TestContext) {
         );
     }
     assert_eq!(count(&cx, "todo_list").await, 0);
+}
+
+/// The purge's batch is chosen before it waits on a row's lock. A key a request takes over meanwhile stays.
+async fn purge_keeps_a_key_taken_over_while_it_waited(cx: TestContext) {
+    sqlx::query(
+        "INSERT INTO idempotency_key (user_id, key, fingerprint, created_at)
+         VALUES ('purge-user', 'taken', 'f', now() - interval '25 hours')",
+    )
+    .execute(&cx.pool)
+    .await
+    .expect("insert");
+
+    let mut take_over = cx.pool.begin().await.expect("begin");
+    sqlx::query("UPDATE idempotency_key SET created_at = now() WHERE key = 'taken'")
+        .execute(&mut *take_over)
+        .await
+        .expect("take over");
+    let purge = idempotency::PurgeJobHandler::new(cx.pool.clone(), Duration::from_hours(24));
+    let purging = tokio::spawn(async move { purge.handle(serde_json::Value::Null).await });
+    cx.wait_until_blocked("DELETE FROM idempotency_key").await;
+    take_over.commit().await.expect("commit");
+    purging.await.expect("purge task").expect("purge");
+
+    assert_eq!(count(&cx, "idempotency_key").await, 1, "the key taken over stays");
 }

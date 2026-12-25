@@ -116,7 +116,10 @@ pub(super) async fn purge_expired(conn: &mut PgConnection, ttl: Duration) -> Rep
                  SELECT user_id, key FROM idempotency_key
                   WHERE created_at <= now() - make_interval(secs => $1::float8)
                   LIMIT $2
-             )",
+             )
+               -- Repeated, so the recheck after waiting on a row's lock applies it to the row as it is now: a key a
+               -- request has just taken over (a new created_at) stays.
+               AND created_at <= now() - make_interval(secs => $1::float8)",
         ttl.as_secs_f64(),
         PURGE_BATCH,
     )

@@ -1,6 +1,6 @@
 //! `todo_list` repository against a real database.
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 
 use rust_service_template::core::database::begin_read_snapshot;
 use rust_service_template::core::page::PageRequest;
@@ -30,9 +30,9 @@ pub fn tests() -> Vec<Test> {
     ]
 }
 
-pub fn page(page: u32, page_size: u32) -> PageRequest {
+pub fn page(page: u64, page_size: u32) -> PageRequest {
     PageRequest {
-        page: NonZeroU32::new(page).expect("page >= 1"),
+        page: NonZeroU64::new(page).expect("page >= 1"),
         page_size: NonZeroU32::new(page_size).expect("page_size >= 1"),
     }
 }

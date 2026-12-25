@@ -255,7 +255,8 @@ impl Worker {
             otel.status_code = tracing::field::Empty,
             job.id = %job.id,
             job.kind = %job.kind,
-            job.attempt = job.attempts,
+            // A recurring job's attempts aren't counted (it never dies), so it has no attempt number.
+            job.attempt = handler.interval().is_none().then_some(job.attempts),
         );
         let result = attempt(handler.clone(), job.payload.clone())
             .instrument(span.clone())
@@ -301,7 +302,9 @@ impl Worker {
         );
         if let Some(error) = last_error {
             let (id, kind, attempt, max) = (job.id, &job.kind, job.attempts, job.max_attempts);
-            if outcome == Outcome::Dead {
+            if interval.is_some() {
+                tracing::warn!(job_id = %id, job_kind = %kind, "recurring job {kind} failed: {error}");
+            } else if outcome == Outcome::Dead {
                 tracing::error!(job_id = %id, job_kind = %kind, %error, "job {kind} failed (attempt {attempt} of {max}); giving up");
             } else {
                 tracing::warn!(job_id = %id, job_kind = %kind, %error, "job {kind} failed (attempt {attempt} of {max})");
