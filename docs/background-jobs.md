@@ -39,8 +39,9 @@ Jobs today: `authorization.delete_tuples` ([Authorization](authorization.md)), `
 - **Clock.** Times come from the database (`now()`), so replicas whose clocks differ still agree on what's due.
 - **Removing a job kind.** Delete its handler. Workers claim only kinds they have a handler for, so the kind's rows are
   left alone. The hourly `jobs.purge_dead` job deletes them once they've gone untouched for `JOBS_RETENTION` (default 14
-  days), as it does dead jobs. The wait lets the other version run them during a rolling deploy or a rollback. To remove
-  a recurring kind's row at once, add a migration: `DELETE FROM job WHERE unique_key = '<kind>'`.
+  days), as it does dead jobs. It deletes them in batches of 1,000 until none are left, so a large backlog never makes
+  one statement run long. The wait lets the other version run them during a rolling deploy or a rollback. To remove a
+  recurring kind's row at once, add a migration: `DELETE FROM job WHERE unique_key = '<kind>'`.
 
 ## Monitoring
 
@@ -50,8 +51,11 @@ Jobs today: `authorization.delete_tuples` ([Authorization](authorization.md)), `
 - **Queue gauges.** Replicas that run workers sample the queue every 15 seconds into three gauges per kind: `jobs_due`
   (due and waiting for a worker), `jobs_dead`, and `jobs_lag_seconds` (how long the oldest due job has waited past its
   `run_at`). Every such replica reports the same values, so aggregate them with `max`, not `sum`.
-- **Alerts.** Alert on a growing lag, which means workers can't keep up or none are running, and on
-  `increase(jobs_runs_total{outcome="dead"}[5m]) > 0`.
+- **Alerts.** Alert on a growing lag, which means workers can't keep up or none are running. Alert on dead jobs with
+  `max by (kind) (jobs_dead) > 0`. The gauge counts every dead job, however it died. The `dead` outcome doesn't: a job
+  whose last attempt is interrupted, by a restart or a lost lease, dies without a run that records it. The alert keeps
+  firing until the dead jobs are retried by hand, deleted, or purged after `JOBS_RETENTION`. That's intended: a dead
+  job needs a person.
 
 ## Operating jobs
 

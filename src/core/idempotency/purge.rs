@@ -38,8 +38,17 @@ impl JobHandler for PurgeJobHandler {
     }
 
     async fn handle(&self, _payload: serde_json::Value) -> Result<(), JobError> {
-        let mut conn = self.pool.acquire().await?;
-        let purged = repository::purge_expired(&mut conn, self.ttl).await?;
+        // One batch per statement, each committed on its own: if the job's timeout stops the loop, the batches
+        // already deleted stay deleted, and the next run carries on.
+        let mut purged = 0;
+        loop {
+            let mut conn = self.pool.acquire().await?;
+            let batch = repository::purge_expired(&mut conn, self.ttl).await?;
+            purged += batch;
+            if batch < repository::PURGE_BATCH.unsigned_abs() {
+                break;
+            }
+        }
         if purged > 0 {
             tracing::info!(count = purged, "purged expired idempotency keys");
         }
