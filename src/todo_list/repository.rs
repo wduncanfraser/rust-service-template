@@ -9,7 +9,7 @@ use crate::core::repository::{
 };
 use crate::todo_list::domain::{TodoList, TodoListForSave};
 
-/// One page of the given lists, oldest first.
+/// One page of the given lists, oldest first (then by id, so rows created together keep one order).
 ///
 /// Runs a count and a page query: call it in a read snapshot
 /// ([`crate::core::database::begin_read_snapshot`]) so the total matches the rows.
@@ -28,17 +28,21 @@ pub async fn list_by_ids(
     request: PageRequest,
 ) -> RepositoryResult<Page<TodoList>> {
     if ids.is_empty() {
-        return Ok(Page::empty(request));
+        return Ok(Page::empty(request, 0));
     }
     let count = sqlx::query_scalar!("SELECT count(*) FROM todo_list WHERE id = ANY($1)", ids)
         .fetch_one(&mut *conn)
         .await?;
+    let total_rows = total_rows(count);
+    if request.is_past(total_rows) {
+        return Ok(Page::empty(request, total_rows));
+    }
     let data = sqlx::query_as!(
         TodoList,
         "SELECT id, name, description, created_by_user_id, created_at, updated_at, version
          FROM todo_list
          WHERE id = ANY($1)
-         ORDER BY created_at ASC
+         ORDER BY created_at ASC, id ASC
          LIMIT $2 OFFSET $3",
         ids,
         request.limit(),
@@ -49,7 +53,7 @@ pub async fn list_by_ids(
     Ok(Page {
         data,
         request,
-        total_rows: total_rows(count),
+        total_rows,
     })
 }
 

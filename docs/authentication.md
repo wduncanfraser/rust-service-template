@@ -24,13 +24,16 @@ Valkey, through redis-rs. The browser holds only the session's id, in a signed c
 - **Lifetime.** A session expires with the user's Discord token. The cookie's `Max-Age` runs until the session expires,
   and it's re-sent with the new expiry after a refresh.
 - **Refresh.** Within a day of expiry, the next request refreshes the tokens with Discord and re-sends the cookie. If
-  the refresh fails, or the session has no refresh token, the request is a 401 and the user signs in again.
+  Discord refuses the refresh, or the session has no refresh token, the request is a 401 and the user signs in again. If
+  Discord can't be reached, the session is still valid: the request goes ahead with it, and the next one tries the
+  refresh again.
 
 ## Requiring a session
 
 A request to `/api/v1` or `/sessions` without a valid session gets a 401 from `authn::require_session`. It's checked
 before routing, so an unknown path or a wrong method is a 401 too. Handlers read the signed-in user with
-`authn::current_user()`.
+`authn::current_user()`. If Valkey can't be reached to check the session, the request is a 500, not a 401: it's an
+outage, and the user is still signed in.
 
 The service never redirects to `/login`. A frontend sends the user there itself, because a redirect would take its
 `fetch` call to Discord's login page.

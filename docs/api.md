@@ -43,7 +43,8 @@ The template has none yet. The services check the contract's field rules again, 
 
 - **Ids.** A path id must be a hyphenated UUID, in either case. The braced, URN and unhyphenated forms are refused, so
   each resource has one URL. A malformed id gets the same 404 as an unknown one.
-- **Paging.** `pageSize` defaults to 20, and `page` to 1.
+- **Paging.** `pageSize` defaults to 20, and `page` to 1. Rows are ordered by when they were created, then by id, so
+  rows created together keep one order across pages. A page past the last is empty.
 - **Unset fields.** An optional field that isn't set, such as `description`, is left out of responses.
 - **Unknown paths and methods.** An unknown path is a 404. A method the path doesn't define is a 405, with an `Allow`
   header listing the ones it does. Without a session, both are 401s first.
