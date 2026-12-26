@@ -53,7 +53,7 @@ async fn run(config: &Config, telemetry: &Telemetry) -> Result<(), Box<dyn std::
     // probes and scrapes are short, and aborting ends any still in flight.
     let mut management = AbortOnDrop(tokio::spawn(server::serve(
         management_listener,
-        app::management_router(state.monitoring.clone()),
+        app::management_router(state.monitoring.clone(), telemetry.log_level.clone()),
         std::future::pending(),
     )));
     let workers = state.jobs.start();

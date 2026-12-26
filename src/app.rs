@@ -22,7 +22,7 @@ use crate::http::idempotency::fingerprint_requests;
 use crate::http::middleware::{limit_body, log_and_recover, request_id};
 use crate::http::problem::{Problem, types};
 use crate::telemetry::http::RequestMetrics;
-use crate::telemetry::{self, Metrics, Monitoring};
+use crate::telemetry::{self, LogLevel, Metrics, Monitoring};
 use crate::todo::api::TodosHandler;
 use crate::todo::service::TodoService;
 use crate::todo_list::api::TodoListsHandler;
@@ -98,10 +98,10 @@ impl AppState {
     }
 }
 
-/// Builds the management router: `/health/live`, `/health/ready` and `/metrics`, served on the management port. It has
+/// Builds the management router: `/health/live`, `/health/ready`, `/metrics` and `/logging`, served on the management port. It has
 /// none of the API's layers, so probes and scrapes aren't traced, logged or counted as requests.
-pub fn management_router(monitoring: Monitoring) -> Router {
-    telemetry::routes(monitoring)
+pub fn management_router(monitoring: Monitoring, log_level: LogLevel) -> Router {
+    telemetry::routes(monitoring).merge(telemetry::log_level_routes(log_level))
 }
 
 /// Builds the application router.

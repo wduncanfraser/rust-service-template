@@ -101,7 +101,7 @@ Environment variables; unset ones take the defaults.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SERVER_PORT` | `8080` | Listen port for the API, sign-in and logout |
-| `SERVER_MANAGEMENT_PORT` | `9090` | Listen port for `/health/live`, `/health/ready` and `/metrics`; don't expose it publicly |
+| `SERVER_MANAGEMENT_PORT` | `9090` | Listen port for `/health/live`, `/health/ready`, `/metrics` and `/logging`; don't expose it publicly |
 | `SERVER_MAX_BODY_BYTES` | `1048576` (1 MiB) | Largest API request body, at most 64 MiB; a larger one is a 413 |
 | `SERVER_SHUTDOWN_TIMEOUT` | `15s` | How long in-flight requests and running jobs may finish after SIGTERM or Ctrl-C (`90s`, `1m 30s`, `PT90S`) |
 | `DATABASE_URL` | `postgres://localhost:5432/todo?sslmode=disable` | Postgres URL, without credentials |
@@ -124,7 +124,7 @@ Environment variables; unset ones take the defaults.
 | `AUTHENTICATION_OAUTH_CLIENTID` / `_CLIENTSECRET` | required | The Discord application's credentials; the service won't start without them |
 | `AUTHENTICATION_OAUTH_CALLBACKURL` | `http://localhost:8080/callback` | Where Discord sends the browser back; `https` makes cookies `Secure` |
 | `AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL` | `http://localhost:5173` | Where the browser goes after signing in |
-| `LOG_LEVEL` | `INFO` | Minimum log level, or a `tracing` filter such as `info,tower_http=debug` |
+| `LOG_LEVEL` | `INFO` | Minimum log level, or a `tracing` filter such as `info,tower_http=debug`, at startup; change it while the service runs with `/logging` on the management port |
 | `OTEL_TRACES_EXPORTER` | `none` | `otlp` to export spans; see [Observability](docs/observability.md) |
 | `OTEL_METRICS_EXPORTER` | `prometheus` | Comma-separated: `prometheus` (serve `/metrics`), `otlp` (push), `none` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `_PROTOCOL` | `http://localhost:4318` / `http/protobuf` | The OTLP collector, and `http/protobuf` or `grpc` (port 4317) |
