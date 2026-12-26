@@ -262,9 +262,9 @@ Change an image tag in `compose.yaml`/the Dockerfile first, then run the script 
 
 The README is the at-a-glance page: what the template is, its layout, configuration, running it, the commands and the
 API's statuses. Everything else is a topic doc under `docs/` (architecture, API, authentication, authorization,
-background jobs, idempotency, concurrency, observability, database, deployment, testing, CI), indexed at the end of the
-README. A new mechanism gets its own doc and an index row, not a README section; keep the file names the same as in
-ktor-koin-template.
+background jobs, idempotency, concurrency, observability, database, deployment, testing, CI, customizing), indexed at
+the end of the README. A new mechanism gets its own doc and an index row, not a README section; keep the file names the
+same as in ktor-koin-template.
 
 ## Style
 

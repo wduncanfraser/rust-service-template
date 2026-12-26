@@ -73,6 +73,9 @@ services:
   # Idempotent: creates the "todo" store + model only if it doesn't already exist (see fga/provision).
   fga-provision:
     build: ./fga/provision
+    environment:
+      # The store the app looks up (OPENFGA_STORENAME, from .env or the shell).
+      OPENFGA_STORENAME: ${OPENFGA_STORENAME:-todo}
     volumes:
     - ./fga:/model
     networks:

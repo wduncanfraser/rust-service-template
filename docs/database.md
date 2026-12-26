@@ -9,7 +9,9 @@ of the schema in `db/schema.sql`; commit it with the migration.
 
 To change the schema or a query:
 
-1. Create a migration with `dbmate new <name>`, or edit a query in a repository.
+1. Create a migration, or edit a query in a repository. A migration is a file
+   `db/migrations/<YYYYMMDDHHMMSS>_<name>.sql` with a `-- migrate:up` section and a `-- migrate:down` section;
+   `dbmate new <name>` writes one, if you have dbmate installed.
 2. Start a migrated database: `docker compose up db dbmate`. Applying a migration also rewrites `db/schema.sql`.
 3. Run `make generate-db`. It rewrites `.sqlx/`, the query metadata the sqlx macros check queries against. Commit it.
 
