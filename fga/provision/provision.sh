@@ -1,5 +1,5 @@
 #!/bin/sh
-# Idempotently provisions the OpenFGA "todo" store + authorization model, so repeated
+# Idempotently provisions the OpenFGA store (OPENFGA_STORENAME, default "todo") + authorization model, so repeated
 # initializations of OpenFGA neither creates duplicate stores nor silently ignores model edits:
 #   - store absent  -> create the store and write the model
 #   - store present -> write a NEW model version only if /model/authorization-model.fga differs
@@ -12,16 +12,18 @@ set -e
 
 API="${OPENFGA_API_URL:-http://openfga:8080}"
 MODEL_FILE=/model/authorization-model.fga
+# The store the service looks up by the same variable.
+STORE="${OPENFGA_STORENAME:-todo}"
 
-store_id=$(fga store list --api-url "$API" | jq -r '.stores[]? | select(.name == "todo") | .id' | head -n1)
+store_id=$(fga store list --api-url "$API" | jq -r --arg name "$STORE" '.stores[]? | select(.name == $name) | .id' | head -n1)
 
 if [ -z "$store_id" ]; then
-  echo "Creating OpenFGA 'todo' store and authorization model..."
-  fga store create --api-url "$API" --name todo --model "$MODEL_FILE"
+  echo "Creating OpenFGA '$STORE' store and authorization model..."
+  fga store create --api-url "$API" --name "$STORE" --model "$MODEL_FILE"
   exit 0
 fi
 
-echo "OpenFGA 'todo' store ($store_id) already exists — checking the authorization model..."
+echo "OpenFGA '$STORE' store ($store_id) already exists — checking the authorization model..."
 deployed=$(fga model get --api-url "$API" --store-id "$store_id" --format fga --field model)
 desired=$(fga model transform --file "$MODEL_FILE" --output-format fga)
 

@@ -100,17 +100,22 @@ pub struct Redis {
 }
 
 impl Redis {
-    /// What the client connects to, password included. The password is passed as it is, not in a URL, where a `/`,
-    /// `?` or `#` would end the address and a `%` escape would be decoded.
+    /// What the client connects to, password included; an empty password means none. The password is passed as it is,
+    /// not in a URL, where a `/`, `?` or `#` would end the address and a `%` escape would be decoded.
     ///
     /// # Errors
     ///
     /// Never in practice: the address is a host and port, with nothing to parse.
     pub fn connection_info(&self) -> redis::RedisResult<redis::ConnectionInfo> {
         use redis::IntoConnectionInfo as _;
+        let mut settings = redis::RedisConnectionInfo::default();
+        // An empty password means none: the client would otherwise send `AUTH ""`, which a server without one refuses.
+        if !self.password.expose().is_empty() {
+            settings = settings.set_password(self.password.expose());
+        }
         Ok(redis::ConnectionAddr::Tcp(self.host.clone(), self.port)
             .into_connection_info()?
-            .set_redis_settings(redis::RedisConnectionInfo::default().set_password(self.password.expose())))
+            .set_redis_settings(settings))
     }
 }
 
@@ -438,6 +443,13 @@ mod tests {
         let config = config(&[("REDIS_PASSWORD", password)]).expect("valid");
         let redis = config.redis.connection_info().expect("connection info");
         assert_eq!(redis.redis_settings().password(), Some(password));
+    }
+
+    #[test]
+    fn an_empty_redis_password_sends_none() {
+        let config = config(&[("REDIS_PASSWORD", "")]).expect("valid");
+        let redis = config.redis.connection_info().expect("connection info");
+        assert_eq!(redis.redis_settings().password(), None);
     }
 
     #[test]

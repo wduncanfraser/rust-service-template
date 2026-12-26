@@ -22,6 +22,10 @@ what runs and what each piece needs.
 - Docker builds of the service and migrations images, with layers cached in the GitHub Actions cache, each with a Trivy
   scan.
 
+The Trivy scans report their findings to code scanning (the Security tab) rather than failing the build. Uploading the
+report is best effort: a private repository needs GitHub Code Security to receive it, and without it the findings aren't
+reported.
+
 `required-pr-checks` gathers the results into one status, for branch protection and the merge queue.
 
 ## Merge queue
