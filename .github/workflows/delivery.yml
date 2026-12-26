@@ -319,6 +319,9 @@ jobs:
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       # A fork's pull request gets a read-only token, which can't upload; the scan above still runs.
       if: ${{ always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+      # Best effort: a private repository without GitHub Code Security can't receive the report,
+      # and failing to send it shouldn't fail the build (docs/ci.md).
+      continue-on-error: true
       with:
         sarif_file: trivy-results.sarif
         category: ${{ matrix.sarif-category }}

@@ -29,6 +29,11 @@ image, so each release's schema changes ship as a versioned artifact. To release
 By default the image waits for the database, then runs `dbmate migrate --strict`: it applies pending migrations in order
 and never creates the database. It runs as a non-root user and skips the schema dump.
 
+The image expects the database and the `todo` role the service connects as to exist already (`db/dev/init-db.sh` creates
+both for compose). The user in `DATABASE_URL` must be able to create the `uuid-ossp` extension and grant
+`pg_read_all_data` and `pg_write_all_data` to `todo`, as the first migrations do; on a managed Postgres, that's usually
+its admin user.
+
 Compose, CI and the integration tests all use this image, so its `FROM` line is the only place the dbmate version is
 pinned. Compose changes it for development: it mounts the working tree's `db/` and writes `db/schema.sql` back after
 migrating.
