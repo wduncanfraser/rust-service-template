@@ -27,16 +27,18 @@ image, so each release's schema changes ship as a versioned artifact. To release
 3. Start the new service version.
 
 By default the image waits for the database, then runs `dbmate migrate --strict`: it applies pending migrations in order
-and never creates the database. It runs as a non-root user and skips the schema dump.
+and never creates the database. It skips the schema dump. The image is dbmate's static binary on
+`distroless/static:nonroot`, so it runs as a non-root user and has no shell, package manager or database clients.
 
 The image expects the database and the `todo` role the service connects as to exist already (`db/dev/init-db.sh` creates
 both for compose). The user in `DATABASE_URL` must be able to create the `uuid-ossp` extension and grant
 `pg_read_all_data` and `pg_write_all_data` to `todo`, as the first migrations do; on a managed Postgres, that's usually
 its admin user.
 
-Compose, CI and the integration tests all use this image, so its `FROM` line is the only place the dbmate version is
-pinned. Compose changes it for development: it mounts the working tree's `db/` and writes `db/schema.sql` back after
-migrating.
+CI and the integration tests use this image. Compose and CI's schema check use the Dockerfile's `dev` target instead:
+the upstream dbmate image, whose `pg_dump` writes `db/schema.sql` back after migrating, with the working tree's `db/`
+mounted. The shipped image copies its dbmate from that stage, so the `dev` stage's `FROM` line is the only place the
+dbmate version is pinned.
 
 ## Shutdown
 
