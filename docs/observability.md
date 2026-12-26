@@ -5,8 +5,7 @@ traces go nowhere until you turn export on.
 
 ## Logs
 
-- **Format.** JSON on stdout, one object per line. Each request ends with an access-log line. A request whose client
-  goes away before the answer is logged and measured with status 499, without a route.
+- **Format.** JSON on stdout, one object per line. Each request ends with an access-log line once it's answered.
 - **Correlation.** Every line written during a request lists its spans under `spans`, starting with the request's server
   span, which carries `request_id` and `trace_id`. A trace leads straight to its logs and back.
 - **Request ids.** The request id is the client's `X-Request-Id` if it's well-formed, and a generated one otherwise
