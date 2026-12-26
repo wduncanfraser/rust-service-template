@@ -98,12 +98,18 @@ impl AppState {
     }
 }
 
+/// Builds the management router: `/health/live`, `/health/ready` and `/metrics`, served on the management port. It has
+/// none of the API's layers, so probes and scrapes aren't traced, logged or counted as requests.
+pub fn management_router(monitoring: Monitoring) -> Router {
+    telemetry::routes(monitoring)
+}
+
 /// Builds the application router.
 ///
 /// Request flow: server span and metrics → request id → access log → panic recovery → CORS → routes. Under
 /// `/api/v1`: session check (401 without one) → body limit (413) → the generated router (request validation, then the
-/// handler), whose rejections are rewritten into the contract's Problem Details. `/health/live`, `/health/ready` and
-/// `/metrics` need no session.
+/// handler), whose rejections are rewritten into the contract's Problem Details. The probes and metrics are on
+/// [`management_router`] instead.
 pub fn router(state: AppState) -> Router {
     let request_metrics = RequestMetrics::new(state.monitoring.metrics().meter());
     let api = todo_api::build_router(state.todo_lists, state.todos)
@@ -120,7 +126,6 @@ pub fn router(state: AppState) -> Router {
     let routes = Router::new()
         .nest(API_BASE_PATH, api)
         .merge(state.authenticator.routes())
-        .merge(telemetry::routes(state.monitoring))
         .route_layer(from_fn(telemetry::http::record_route))
         .layer(cors(&state.cors));
     log_and_recover(routes)

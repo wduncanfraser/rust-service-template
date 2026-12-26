@@ -403,7 +403,8 @@ async fn cors_allows_the_configured_origins(cx: TestContext) {
     assert_eq!(other.header("access-control-allow-origin"), "", "{other:?}");
 
     // An allowed origin can read the ETag and the request id.
-    let request = Request::get("/health/live")
+    let client = cx.signed_in(&user()).await;
+    let request = Request::get(LISTS)
         .header("origin", "http://localhost:5173")
         .body(Body::empty())
         .expect("request");
@@ -415,7 +416,7 @@ async fn cors_allows_the_configured_origins(cx: TestContext) {
     );
 
     // A request from another origin is served, without CORS headers: the browser enforces CORS.
-    let request = Request::get("/health/live")
+    let request = Request::get(LISTS)
         .header("origin", "https://evil.example")
         .body(Body::empty())
         .expect("request");

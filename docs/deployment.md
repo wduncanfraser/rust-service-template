@@ -57,14 +57,24 @@ dbmate version is pinned.
 - **Grace period.** Kubernetes kills the pod after `terminationGracePeriodSeconds` (default 30). Keep it longer than the
   `preStop` delay plus the shutdown time. The defaults fit: 5 + 15 seconds.
 
+## Ports
+
+The service listens on two ports:
+
+- **`SERVER_PORT` (8080)** serves the API, sign-in and logout. Route this one through the ingress.
+- **`SERVER_MANAGEMENT_PORT` (9090)** serves `/health/live`, `/health/ready` and `/metrics`, without authentication.
+  Never route it through an ingress: kubelet probes and Prometheus reach the pod's ports directly. A NetworkPolicy can
+  limit it further, for example to the monitoring namespace.
+
+The API port doesn't serve the management paths, so exposing it never exposes them.
+
 ## Health probes
 
 - **Which endpoint.** On Kubernetes, point the `livenessProbe` at `/health/live`, and the `readinessProbe` (and a
-  `startupProbe`, if you use one) at `/health/ready`.
+  `startupProbe`, if you use one) at `/health/ready`, both on the management port.
 - **Why.** Liveness checks only the process. A Postgres, Redis or OpenFGA outage then takes replicas out of the load
   balancer instead of restarting them, which wouldn't bring the dependency back.
-- **Not public.** Probes reach the pod directly, so keep `/health/live` and `/health/ready` off the public ingress, like
-  [`/metrics`](#metrics). Their bodies say only which checks are up, but nothing outside the cluster needs them.
+- **During shutdown.** The management port closes last, so the probes keep answering while in-flight requests finish.
 - **Bounded waits.** Requests fail fast while Postgres is down, instead of queueing: a wait for a pool connection is
   bounded by `DATABASE_ACQUIRETIMEOUT`, and each statement by `DATABASE_STATEMENTTIMEOUT`
   ([Configuration](../README.md#configuration)).
@@ -81,5 +91,5 @@ What the endpoints check is in [Observability](observability.md#health).
 
 ## Metrics
 
-`/metrics` is served on the API's port, without authentication. Don't route it through the public ingress: let
-Prometheus scrape the pod directly. Then only what runs inside the cluster can read the service's metrics.
+`/metrics` is served on the management port, without authentication. Point Prometheus at that port on the pod. Then
+only what runs inside the cluster can read the service's metrics.
