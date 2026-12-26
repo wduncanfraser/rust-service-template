@@ -112,7 +112,7 @@ Environment variables; unset ones take the defaults.
 | `OPENFGA_APIURL` | `http://localhost:8081` | OpenFGA's gRPC endpoint |
 | `OPENFGA_STORENAME` | `todo` | The store to use when `OPENFGA_STOREID` is unset |
 | `OPENFGA_STOREID` | unset | The store to use; set it in any shared environment |
-| `JOBS_WORKERS` | `2` | [Background jobs](docs/background-jobs.md) this replica runs at once; `0` runs none |
+| `JOBS_WORKERS` | `8` | [Background jobs](docs/background-jobs.md) this replica runs at once; `0` runs none |
 | `JOBS_RETENTION` | `336h` | How long a dead or orphaned job is kept before it's purged (14 days) |
 | `JOBS_POLL_INTERVAL` | `1s` | How long an idle job worker waits before looking for due jobs again |
 | `IDEMPOTENCY_TTL` | `24h` | How long an `Idempotency-Key` is remembered; a retry after this creates again |

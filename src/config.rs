@@ -37,7 +37,7 @@ pub const MAX_BODY_BYTES_CEILING: usize = 64 * 1024 * 1024;
 /// Background job settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Jobs {
-    /// `JOBS_WORKERS`: how many jobs this replica runs at once. `0` runs none; enqueueing still works. Default `2`.
+    /// `JOBS_WORKERS`: how many jobs this replica runs at once. `0` runs none; enqueueing still works. Default `8`.
     pub workers: usize,
     /// `JOBS_RETENTION`: how long a dead or orphaned job is kept before it's purged. Default `336h` (14 days).
     pub retention: Duration,
@@ -311,7 +311,7 @@ impl Config {
                 store_id: lookup("OPENFGA_STOREID").filter(|id| !id.is_empty()),
             },
             jobs: Jobs {
-                workers: var(&lookup, "JOBS_WORKERS", "2", |v| v.parse().map_err(|e| format!("{e}")))?,
+                workers: var(&lookup, "JOBS_WORKERS", "8", |v| v.parse().map_err(|e| format!("{e}")))?,
                 retention: var(&lookup, "JOBS_RETENTION", "336h", positive_duration)?,
                 poll_interval: var(&lookup, "JOBS_POLL_INTERVAL", "1s", positive_duration)?,
             },
@@ -507,7 +507,7 @@ mod tests {
         let jobs = config(&[]).expect("defaults").jobs;
         assert_eq!(
             (jobs.workers, jobs.retention, jobs.poll_interval),
-            (2, Duration::from_hours(14 * 24), Duration::from_secs(1))
+            (8, Duration::from_hours(14 * 24), Duration::from_secs(1))
         );
         let jobs = config(&[("JOBS_RETENTION", "72h"), ("JOBS_POLL_INTERVAL", "500ms")])
             .expect("valid")

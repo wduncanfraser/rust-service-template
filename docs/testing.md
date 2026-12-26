@@ -34,7 +34,16 @@ whole router in process, with no port.
 
 ## Load testing
 
-`e2e/` holds a k6 script that runs a fixed create, read, update and delete workload and cleans up after itself. It needs
-a session cookie; see [`e2e/README.md`](../e2e/README.md).
+`e2e/` holds a k6 script that runs a fixed create, read, update and delete workload and cleans up after itself. It can
+run each virtual user as its own user, from sessions that `e2e/seed-sessions.sh` writes into Redis, or every virtual
+user as you, from your own session cookie. See [`e2e/README.md`](../e2e/README.md).
 
-On a local `docker compose up`, OpenFGA, not the service, is the first bottleneck.
+```bash
+cd e2e
+SESSION_SIGNING_KEY="<hex signing key>" ./seed-sessions.sh 500
+k6 run -e SESSIONS_FILE=sessions.json load-test.ts
+./seed-sessions.sh --clean
+```
+
+On a local `docker compose up`, OpenFGA uses the most CPU in the stack, then Postgres, then the service.
+[Authorization](authorization.md#listing) describes a listing strategy that needs less of OpenFGA.
