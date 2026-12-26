@@ -17,29 +17,13 @@ use crate::http_support::{
 use crate::support::{Test, TestContext, tests, user};
 
 pub fn tests() -> Vec<Test> {
-    tests!(
-        login_binds_a_state_to_the_browser,
-        callback_rejects_a_missing_or_mismatched_state,
-        callback_rejects_a_code_the_provider_refuses,
-        callback_rejects_a_denied_consent,
-        callback_is_502_when_the_provider_fails,
-        callback_signs_in,
-        unauthenticated_api_calls_get_401,
-        sessions_lists_the_users_sessions_without_tokens,
-        logout_ends_the_session,
-        logout_without_a_session_succeeds,
-        get_logout_does_not_end_the_session,
-        sessions_near_expiry_are_refreshed,
-        failed_refresh_requires_signing_in_again,
-        session_without_a_refresh_token_is_used_until_it_expires,
-        refresh_that_cannot_reach_discord_keeps_the_session,
-        rate_limited_refresh_keeps_the_session,
-        refresh_finishes_when_the_request_is_dropped,
-        refresh_refused_after_another_request_refreshed_keeps_the_session,
-        logout_during_a_refresh_holds,
-        refresh_finishing_after_another_uses_that_session,
-        session_index_expires_with_the_last_session,
-    )
+    tests! {
+        sign_in: [login_binds_a_state_to_the_browser, unauthenticated_api_calls_get_401],
+        callback: [signs_in, rejects_a_missing_or_mismatched_state, rejects_a_code_the_provider_refuses, rejects_a_denied_consent, is_502_when_the_provider_fails],
+        sessions: [lists_the_users_sessions_without_tokens, index_expires_with_the_last_session],
+        refresh: [a_session_near_expiry_is_refreshed, a_failure_requires_signing_in_again, session_without_a_refresh_token_is_used_until_it_expires, not_reaching_discord_keeps_the_session, being_rate_limited_keeps_the_session, finishes_when_the_request_is_dropped, refused_after_another_request_refreshed_keeps_the_session, finishing_after_another_uses_that_session],
+        logout: [ends_the_session, succeeds_without_a_session, a_get_does_not_end_the_session, holds_during_a_refresh],
+    }
 }
 
 /// The `name=value` pair of a `Set-Cookie` header.
@@ -69,7 +53,7 @@ async fn login_binds_a_state_to_the_browser(cx: TestContext) {
     }
 }
 
-async fn callback_rejects_a_missing_or_mismatched_state(cx: TestContext) {
+async fn rejects_a_missing_or_mismatched_state(cx: TestContext) {
     let client = cx.anonymous();
     let no_cookie = client.get(&format!("/callback?state=abc&code={GOOD_CODE}")).await;
     no_cookie.assert_problem(401, "unauthorized");
@@ -86,7 +70,7 @@ async fn callback_rejects_a_missing_or_mismatched_state(cx: TestContext) {
     assert!(cleared.contains("Max-Age=0"), "{cleared}");
 }
 
-async fn callback_rejects_a_code_the_provider_refuses(cx: TestContext) {
+async fn rejects_a_code_the_provider_refuses(cx: TestContext) {
     let response = cx
         .anonymous()
         .with_cookie("oauth_state=s")
@@ -96,7 +80,7 @@ async fn callback_rejects_a_code_the_provider_refuses(cx: TestContext) {
     assert!(response.set_cookie(COOKIE_NAME).is_none());
 }
 
-async fn callback_rejects_a_denied_consent(cx: TestContext) {
+async fn rejects_a_denied_consent(cx: TestContext) {
     let response = cx
         .anonymous()
         .with_cookie("oauth_state=s")
@@ -107,7 +91,7 @@ async fn callback_rejects_a_denied_consent(cx: TestContext) {
     assert!(cleared.contains("Max-Age=0"), "{cleared}");
 }
 
-async fn callback_is_502_when_the_provider_fails(cx: TestContext) {
+async fn is_502_when_the_provider_fails(cx: TestContext) {
     // A 429 is Discord being unavailable, not refusing the code.
     for code in [TOKEN_OUTAGE_CODE, TOKEN_RATE_LIMITED_CODE, IDENTITY_OUTAGE_CODE] {
         let response = cx
@@ -138,7 +122,7 @@ async fn unauthenticated_api_calls_get_401(cx: TestContext) {
     }
 }
 
-async fn callback_signs_in(cx: TestContext) {
+async fn signs_in(cx: TestContext) {
     let response = cx
         .anonymous()
         .with_cookie("oauth_state=s")
@@ -172,7 +156,7 @@ async fn callback_signs_in(cx: TestContext) {
     );
 }
 
-async fn sessions_lists_the_users_sessions_without_tokens(cx: TestContext) {
+async fn lists_the_users_sessions_without_tokens(cx: TestContext) {
     let alice = user();
     let client = cx.signed_in(&alice).await;
     cx.signed_in(&alice).await;
@@ -190,7 +174,7 @@ async fn sessions_lists_the_users_sessions_without_tokens(cx: TestContext) {
     }
 }
 
-async fn logout_ends_the_session(cx: TestContext) {
+async fn ends_the_session(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let response = client.send(Method::POST, "/logout", None).await;
     assert_eq!(response.status, 204, "{response:?}");
@@ -201,13 +185,13 @@ async fn logout_ends_the_session(cx: TestContext) {
     assert_eq!(after.status, 401, "the stored session is gone: {after:?}");
 }
 
-async fn logout_without_a_session_succeeds(cx: TestContext) {
+async fn succeeds_without_a_session(cx: TestContext) {
     let response = cx.anonymous().send(Method::POST, "/logout", None).await;
     assert_eq!(response.status, 204, "{response:?}");
 }
 
 /// A GET can't end the session, so another site can't sign the user out with a link or a top-level navigation.
-async fn get_logout_does_not_end_the_session(cx: TestContext) {
+async fn a_get_does_not_end_the_session(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let response = client.get("/logout").await;
     assert_eq!(
@@ -220,7 +204,7 @@ async fn get_logout_does_not_end_the_session(cx: TestContext) {
     assert_eq!(after.status, 200, "the session is still there: {after:?}");
 }
 
-async fn sessions_near_expiry_are_refreshed(cx: TestContext) {
+async fn a_session_near_expiry_is_refreshed(cx: TestContext) {
     let cookie = session_cookie(&cx.sessions(), &user(), TimeDelta::hours(2), Some(GOOD_REFRESH_TOKEN)).await;
     let response = cx
         .anonymous()
@@ -235,7 +219,7 @@ async fn sessions_near_expiry_are_refreshed(cx: TestContext) {
     assert_eq!(pair(reissued).replace("%2F", "/"), cookie, "same session id");
 }
 
-async fn failed_refresh_requires_signing_in_again(cx: TestContext) {
+async fn a_failure_requires_signing_in_again(cx: TestContext) {
     let cookie = session_cookie(&cx.sessions(), &user(), TimeDelta::hours(2), Some("revoked")).await;
     let response = cx.anonymous().with_cookie(cookie).get("/api/v1/todo-lists").await;
     assert_eq!(response.status, 401, "{response:?}");
@@ -253,7 +237,7 @@ async fn session_without_a_refresh_token_is_used_until_it_expires(cx: TestContex
 }
 
 /// The session is still valid, so a Discord outage doesn't sign the user out: the next request tries again.
-async fn refresh_that_cannot_reach_discord_keeps_the_session(cx: TestContext) {
+async fn not_reaching_discord_keeps_the_session(cx: TestContext) {
     let cookie = session_cookie(&cx.sessions(), &user(), TimeDelta::hours(2), Some(REFRESH_OUTAGE_TOKEN)).await;
     let response = cx.anonymous().with_cookie(cookie).get("/api/v1/todo-lists").await;
     assert_eq!(response.status, 200, "{response:?}");
@@ -264,7 +248,7 @@ async fn refresh_that_cannot_reach_discord_keeps_the_session(cx: TestContext) {
 }
 
 /// A 429 is Discord being unavailable, not refusing the refresh token: the session is kept.
-async fn rate_limited_refresh_keeps_the_session(cx: TestContext) {
+async fn being_rate_limited_keeps_the_session(cx: TestContext) {
     let cookie = session_cookie(
         &cx.sessions(),
         &user(),
@@ -281,7 +265,7 @@ async fn rate_limited_refresh_keeps_the_session(cx: TestContext) {
 }
 
 /// Discord may already have replaced the refresh token when the client goes away, so the refresh still stores it.
-async fn refresh_finishes_when_the_request_is_dropped(cx: TestContext) {
+async fn finishes_when_the_request_is_dropped(cx: TestContext) {
     let store = cx.sessions();
     let id = Uuid::new_v4().simple().to_string();
     let token = format!("dropped-{id}");
@@ -329,7 +313,7 @@ fn session(user: &str, refresh_token: &str, expiration: DateTime<Utc>) -> UserSe
 
 /// A page's requests all refresh a session close to expiry. When Discord refuses all but the first, the others use
 /// the session the first one stored, rather than signing the user out.
-async fn refresh_refused_after_another_request_refreshed_keeps_the_session(cx: TestContext) {
+async fn refused_after_another_request_refreshed_keeps_the_session(cx: TestContext) {
     let store = cx.sessions();
     let user = user();
     let id = Uuid::new_v4().simple().to_string();
@@ -361,7 +345,7 @@ async fn refresh_refused_after_another_request_refreshed_keeps_the_session(cx: T
 }
 
 /// A refresh stores its session only if the stored one is unchanged, so a logout while Discord answers holds.
-async fn logout_during_a_refresh_holds(cx: TestContext) {
+async fn holds_during_a_refresh(cx: TestContext) {
     let store = cx.sessions();
     let id = Uuid::new_v4().simple().to_string();
     let token = format!("logout-{id}");
@@ -390,7 +374,7 @@ async fn logout_during_a_refresh_holds(cx: TestContext) {
 }
 
 /// A refresh that finishes after another request stored its own refresh uses that session, not its own.
-async fn refresh_finishing_after_another_uses_that_session(cx: TestContext) {
+async fn finishing_after_another_uses_that_session(cx: TestContext) {
     let store = cx.sessions();
     let user = user();
     let id = Uuid::new_v4().simple().to_string();
@@ -418,7 +402,7 @@ async fn refresh_finishing_after_another_uses_that_session(cx: TestContext) {
 }
 
 /// The user's session index expires with their last session, and a write prunes entries that have expired.
-async fn session_index_expires_with_the_last_session(cx: TestContext) {
+async fn index_expires_with_the_last_session(cx: TestContext) {
     let store = cx.sessions();
     let user = user();
     let key = format!("user:{user}:sessions");

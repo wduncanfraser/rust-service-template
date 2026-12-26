@@ -10,18 +10,13 @@ use crate::todo_list_repository::page;
 use crate::todo_list_service::{create_list, grant};
 
 pub fn tests() -> Vec<Test> {
-    tests![
-        create_and_get_in_own_list,
-        create_rejects_an_empty_name,
-        create_in_an_unreadable_list_is_list_not_found,
-        create_in_a_read_only_list_is_forbidden,
-        create_in_a_deleted_list_is_list_not_found,
-        get_through_another_list_is_not_found,
-        update_completes_and_reopens,
-        delete_removes_the_todo_and_its_tuple,
-        list_all_covers_shared_lists_and_filters,
-        list_by_unreadable_list_is_list_not_found,
-    ]
+    tests! {
+        create: [creates_and_gets_in_own_list, rejects_an_empty_name, in_an_unreadable_list_is_list_not_found, in_a_read_only_list_is_forbidden, in_a_deleted_list_is_list_not_found],
+        get: [through_another_list_is_not_found],
+        update: [completes_and_reopens],
+        delete: [removes_the_todo_and_its_tuple],
+        list: [all_covers_shared_lists_and_filters, by_an_unreadable_list_is_list_not_found],
+    }
 }
 
 async fn create_todo(cx: &TestContext, user_id: &str, list_id: Uuid, name: &str) -> Todo {
@@ -33,7 +28,7 @@ async fn create_todo(cx: &TestContext, user_id: &str, list_id: Uuid, name: &str)
         .expect("created")
 }
 
-async fn create_and_get_in_own_list(cx: TestContext) {
+async fn creates_and_gets_in_own_list(cx: TestContext) {
     let owner = user();
     let list = create_list(&cx, &owner, "Home").await;
     let todo = create_todo(&cx, &owner, list.id, "Dishes").await;
@@ -44,7 +39,7 @@ async fn create_and_get_in_own_list(cx: TestContext) {
     assert_eq!(cx.todos().get(&owner, list.id, todo.id).await.expect("get"), todo);
 }
 
-async fn create_rejects_an_empty_name(cx: TestContext) {
+async fn rejects_an_empty_name(cx: TestContext) {
     let owner = user();
     let list = create_list(&cx, &owner, "Home").await;
     let result = cx
@@ -54,7 +49,7 @@ async fn create_rejects_an_empty_name(cx: TestContext) {
     assert!(matches!(result, Err(TodoError::Invalid(_))), "{result:?}");
 }
 
-async fn create_in_an_unreadable_list_is_list_not_found(cx: TestContext) {
+async fn in_an_unreadable_list_is_list_not_found(cx: TestContext) {
     let list = create_list(&cx, &user(), "Private").await;
     let result = cx
         .todos()
@@ -73,7 +68,7 @@ async fn create_in_an_unreadable_list_is_list_not_found(cx: TestContext) {
     );
 }
 
-async fn create_in_a_deleted_list_is_list_not_found(cx: TestContext) {
+async fn in_a_deleted_list_is_list_not_found(cx: TestContext) {
     let owner = user();
     let list = create_list(&cx, &owner, "Gone").await;
     cx.todo_lists().delete(&owner, list.id, None).await.expect("delete");
@@ -95,7 +90,7 @@ async fn create_in_a_deleted_list_is_list_not_found(cx: TestContext) {
     );
 }
 
-async fn create_in_a_read_only_list_is_forbidden(cx: TestContext) {
+async fn in_a_read_only_list_is_forbidden(cx: TestContext) {
     let viewer = user();
     let list = create_list(&cx, &user(), "Shared").await;
     grant(&cx, &viewer, Relation::Viewer, list.id).await;
@@ -118,7 +113,7 @@ async fn create_in_a_read_only_list_is_forbidden(cx: TestContext) {
 
 /// The permission check passes (the user can read both lists), so the repository's id + list id match is what
 /// stops reaching a todo through the wrong list.
-async fn get_through_another_list_is_not_found(cx: TestContext) {
+async fn through_another_list_is_not_found(cx: TestContext) {
     let owner = user();
     let home = create_list(&cx, &owner, "Home").await;
     let work = create_list(&cx, &owner, "Work").await;
@@ -140,7 +135,7 @@ async fn get_through_another_list_is_not_found(cx: TestContext) {
     assert!(matches!(result, Err(TodoError::NotFound(_))), "{result:?}");
 }
 
-async fn update_completes_and_reopens(cx: TestContext) {
+async fn completes_and_reopens(cx: TestContext) {
     let owner = user();
     let list = create_list(&cx, &owner, "Home").await;
     let todo = create_todo(&cx, &owner, list.id, "Dishes").await;
@@ -179,7 +174,7 @@ async fn update_completes_and_reopens(cx: TestContext) {
     );
 }
 
-async fn delete_removes_the_todo_and_its_tuple(cx: TestContext) {
+async fn removes_the_todo_and_its_tuple(cx: TestContext) {
     let owner = user();
     let list = create_list(&cx, &owner, "Home").await;
     let todo = create_todo(&cx, &owner, list.id, "Dishes").await;
@@ -206,7 +201,7 @@ async fn delete_removes_the_todo_and_its_tuple(cx: TestContext) {
     );
 }
 
-async fn list_all_covers_shared_lists_and_filters(cx: TestContext) {
+async fn all_covers_shared_lists_and_filters(cx: TestContext) {
     let (alice, bob) = (user(), user());
     let own = create_list(&cx, &alice, "Alice's").await;
     let shared = create_list(&cx, &bob, "Bob's, shared").await;
@@ -250,7 +245,7 @@ async fn list_all_covers_shared_lists_and_filters(cx: TestContext) {
     assert_eq!(names(&in_shared.data), ["shared done"]);
 }
 
-async fn list_by_unreadable_list_is_list_not_found(cx: TestContext) {
+async fn by_an_unreadable_list_is_list_not_found(cx: TestContext) {
     let list = create_list(&cx, &user(), "Private").await;
     let result = cx
         .todos()

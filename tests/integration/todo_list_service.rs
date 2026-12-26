@@ -19,18 +19,14 @@ use crate::support::{Test, TestContext, idempotency, tests, user};
 use crate::todo_list_repository::page;
 
 pub fn tests() -> Vec<Test> {
-    tests![
-        create_makes_the_user_owner,
-        create_rejects_invalid_input,
-        create_rolls_back_when_the_owner_tuple_fails,
-        list_returns_own_and_shared_lists_only,
-        get_without_access_is_not_found,
-        viewer_can_read_but_not_update,
-        editor_can_update_but_not_delete,
-        update_renames_and_clears_the_description,
-        delete_removes_the_list_and_its_tuples,
-        delete_cleans_up_more_todos_than_one_write_allows,
-    ]
+    tests! {
+        create: [makes_the_user_owner, rejects_invalid_input, rolls_back_when_the_owner_tuple_fails],
+        list: [returns_own_and_shared_lists_only],
+        get: [without_access_is_not_found],
+        update: [renames_and_clears_the_description],
+        delete: [removes_the_list_and_its_tuples, cleans_up_more_todos_than_one_write_allows],
+        sharing: [viewer_can_read_but_not_update, editor_can_update_but_not_delete],
+    }
 }
 
 pub async fn create_list(cx: &TestContext, owner: &str, name: &str) -> TodoList {
@@ -55,7 +51,7 @@ pub async fn grant(cx: &TestContext, user_id: &str, relation: Relation, list_id:
     cx.authorization.write_tuples(&[tuple]).await.expect("grant");
 }
 
-async fn create_makes_the_user_owner(cx: TestContext) {
+async fn makes_the_user_owner(cx: TestContext) {
     let owner = user();
     let input = TodoListForCreate {
         name: "Groceries".to_owned(),
@@ -75,7 +71,7 @@ async fn create_makes_the_user_owner(cx: TestContext) {
         .expect("owner");
 }
 
-async fn create_rejects_invalid_input(cx: TestContext) {
+async fn rejects_invalid_input(cx: TestContext) {
     let owner = user();
     let input = TodoListForCreate {
         name: String::new(),
@@ -120,7 +116,7 @@ impl AuthorizationService for FailingWrites {
     }
 }
 
-async fn create_rolls_back_when_the_owner_tuple_fails(cx: TestContext) {
+async fn rolls_back_when_the_owner_tuple_fails(cx: TestContext) {
     let service = TodoListService::new(
         cx.pool.clone(),
         Arc::new(FailingWrites(cx.authorization.clone())),
@@ -146,7 +142,7 @@ async fn create_rolls_back_when_the_owner_tuple_fails(cx: TestContext) {
     assert_eq!(rows, 0, "the insert was rolled back");
 }
 
-async fn list_returns_own_and_shared_lists_only(cx: TestContext) {
+async fn returns_own_and_shared_lists_only(cx: TestContext) {
     let (alice, bob) = (user(), user());
     let own = create_list(&cx, &alice, "Alice's").await;
     let shared = create_list(&cx, &bob, "Shared by Bob").await;
@@ -158,7 +154,7 @@ async fn list_returns_own_and_shared_lists_only(cx: TestContext) {
     assert_eq!(lists.total_rows, 2);
 }
 
-async fn get_without_access_is_not_found(cx: TestContext) {
+async fn without_access_is_not_found(cx: TestContext) {
     let list = create_list(&cx, &user(), "Private").await;
     let error = cx.todo_lists().get(&user(), list.id).await.expect_err("no access");
     assert!(
@@ -218,7 +214,7 @@ async fn editor_can_update_but_not_delete(cx: TestContext) {
     );
 }
 
-async fn update_renames_and_clears_the_description(cx: TestContext) {
+async fn renames_and_clears_the_description(cx: TestContext) {
     let owner = user();
     let input = TodoListForCreate {
         name: "Old".to_owned(),
@@ -239,7 +235,7 @@ async fn update_renames_and_clears_the_description(cx: TestContext) {
     );
 }
 
-async fn delete_removes_the_list_and_its_tuples(cx: TestContext) {
+async fn removes_the_list_and_its_tuples(cx: TestContext) {
     let (owner, viewer) = (user(), user());
     let list = create_list(&cx, &owner, "Doomed").await;
     grant(&cx, &viewer, Relation::Viewer, list.id).await;
@@ -293,7 +289,7 @@ async fn delete_removes_the_list_and_its_tuples(cx: TestContext) {
 }
 
 /// OpenFGA accepts at most 100 tuples per write, so cleanup has to delete in chunks.
-async fn delete_cleans_up_more_todos_than_one_write_allows(cx: TestContext) {
+async fn cleans_up_more_todos_than_one_write_allows(cx: TestContext) {
     let owner = user();
     let list = create_list(&cx, &owner, "Big").await;
     for i in 0..150 {

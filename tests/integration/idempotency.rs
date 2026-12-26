@@ -13,20 +13,10 @@ use crate::http_support::{Client, TestResponse};
 use crate::support::{Test, TestContext, tests, user};
 
 pub fn tests() -> Vec<Test> {
-    tests![
-        without_a_key_every_request_creates,
-        retry_replays_the_first_response,
-        todo_create_replays,
-        key_reused_for_another_request_is_422,
-        keys_are_scoped_to_their_user,
-        failed_request_is_not_remembered,
-        concurrent_requests_create_once,
-        waits_for_the_transaction_holding_the_key,
-        expired_key_is_taken_over_and_purged,
-        purge_deletes_more_than_one_batch,
-        purge_keeps_a_key_taken_over_while_it_waited,
-        key_length_is_validated,
-    ]
+    tests! {
+        create: [without_a_key_every_request_creates, retry_replays_the_first_response, todo_create_replays, key_reused_for_another_request_is_422, keys_are_scoped_to_their_user, failed_request_is_not_remembered, concurrent_requests_create_once, waits_for_the_transaction_holding_the_key, key_length_is_validated],
+        expiry: [expired_key_is_taken_over_and_purged, purge_deletes_more_than_one_batch, purge_keeps_a_key_taken_over_while_it_waited],
+    }
 }
 
 const LISTS: &str = "/api/v1/todo-lists";
