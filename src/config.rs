@@ -20,8 +20,11 @@ pub struct Config {
 /// HTTP server settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Server {
-    /// `SERVER_PORT`. Default `8080`.
+    /// `SERVER_PORT`: the API, sign-in and logout. Default `8080`.
     pub port: u16,
+    /// `SERVER_MANAGEMENT_PORT`: `/health/live`, `/health/ready` and `/metrics`, apart from the API, so exposing the
+    /// API port never exposes them. Default `9090`.
+    pub management_port: u16,
     /// `SERVER_SHUTDOWN_TIMEOUT`: how long in-flight requests may run after a shutdown signal, as a
     /// duration such as `15s`. Default `15s`.
     pub shutdown_timeout: Duration,
@@ -240,6 +243,9 @@ impl Config {
         Ok(Self {
             server: Server {
                 port: var(&lookup, "SERVER_PORT", "8080", |v| {
+                    v.parse().map_err(|e| format!("{e}"))
+                })?,
+                management_port: var(&lookup, "SERVER_MANAGEMENT_PORT", "9090", |v| {
                     v.parse().map_err(|e| format!("{e}"))
                 })?,
                 shutdown_timeout: var(&lookup, "SERVER_SHUTDOWN_TIMEOUT", "15s", duration)?,
@@ -464,12 +470,14 @@ mod tests {
     fn variables_override_defaults() {
         let config = config(&[
             ("SERVER_PORT", "9090"),
+            ("SERVER_MANAGEMENT_PORT", "9191"),
             ("SERVER_SHUTDOWN_TIMEOUT", "1m"),
             ("SERVER_MAX_BODY_BYTES", "2048"),
             ("LOG_LEVEL", "debug"),
         ])
         .expect("valid overrides");
         assert_eq!(config.server.port, 9090);
+        assert_eq!(config.server.management_port, 9191);
         assert_eq!(config.server.max_body_bytes, 2048);
         assert_eq!(config.server.shutdown_timeout, Duration::from_secs(60));
         assert_eq!(config.log_level, "debug");

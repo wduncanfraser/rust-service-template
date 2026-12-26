@@ -31,5 +31,6 @@ RUN cargo build --release --locked --bin rust-service-template
 FROM gcr.io/distroless/cc-debian13:nonroot
 COPY --from=build /src/target/release/rust-service-template /server
 USER nonroot:nonroot
-EXPOSE 8080
+# 8080 serves the API; 9090 is the management port (health probes and metrics), never routed by an ingress.
+EXPOSE 8080 9090
 ENTRYPOINT ["/server"]

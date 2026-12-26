@@ -57,11 +57,14 @@ Metrics are OpenTelemetry instruments, named by the semantic conventions. They i
 operation duration (from the Postgres and Redis spans), Postgres pool connections, process metrics (Linux only), Tokio
 runtime metrics, and the [job metrics](background-jobs.md#monitoring).
 
-They're served in Prometheus format at `/metrics` by default, on the API's port and without authentication: keep it
-off the public ingress ([Deployment](deployment.md#metrics)). `OTEL_METRICS_EXPORTER=otlp` pushes them to the OTLP
-endpoint instead (every 60 seconds, set by `OTEL_METRIC_EXPORT_INTERVAL`), and `prometheus,otlp` does both.
+They're served in Prometheus format at `/metrics` by default, on the management port (`SERVER_MANAGEMENT_PORT`, 9090)
+and without authentication, never on the API's port ([Deployment](deployment.md#ports)). Probes and scrapes aren't
+traced or counted as HTTP requests. `OTEL_METRICS_EXPORTER=otlp` pushes them to the OTLP endpoint instead (every 60
+seconds, set by `OTEL_METRIC_EXPORT_INTERVAL`), and `prometheus,otlp` does both.
 
 ## Health
+
+Both endpoints are on the management port, like `/metrics`.
 
 - **`/health/live`** checks no dependency: it answers 200 with `{"status":"up"}` while the process serves HTTP. A
   dependency outage never gets the service restarted.
