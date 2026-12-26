@@ -32,7 +32,7 @@ use uuid::Uuid;
 /// Same tags as compose.yaml (scripts/check-image-pins.sh keeps them in step).
 const POSTGRES_IMAGE: &str = "postgres:18-alpine";
 const OPENFGA_IMAGE: &str = "openfga/openfga:v1.23.1";
-const VALKEY_IMAGE: &str = "valkey/valkey:8.1-alpine";
+const VALKEY_IMAGE: &str = "valkey/valkey:9.2-alpine";
 const VALKEY_PASSWORD: &str = "valkey";
 /// The database the migrations run in; each test's database is cloned from it.
 const TEMPLATE_DATABASE: &str = "todo_template";
