@@ -6,6 +6,7 @@
 //!   request ([`http::trace`]), and client spans for Postgres, Redis, OpenFGA and the OAuth provider. The
 //!   exporter is configured by the standard `OTEL_*` environment variables, and **export is off by default**:
 //!   spans and trace ids exist, but go nowhere until `OTEL_TRACES_EXPORTER=otlp`.
+//! - **Log level:** `LOG_LEVEL` at startup; `/logging` on the management port changes it ([`LogLevel`]).
 //! - **Metrics:** OpenTelemetry instruments, scraped in Prometheus format on `/metrics` ([`routes`]) by default,
 //!   or pushed over OTLP (`OTEL_METRICS_EXPORTER`, see [`Exporters`]). Process and Tokio runtime metrics come
 //!   from `opentelemetry-instrumentation-process` and `-tokio`.
@@ -15,6 +16,7 @@
 //! process and Tokio instrumentation read the global one.
 
 pub mod http;
+mod log_level;
 mod metrics;
 mod routes;
 mod span_metrics;
@@ -24,11 +26,12 @@ use opentelemetry_otlp::{MetricExporter, SpanExporter, WithExportConfig as _};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use tracing::Level;
+use tracing_subscriber::Layer;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
-use tracing_subscriber::{EnvFilter, Layer};
 
+pub use log_level::{LogLevel, LogLevelError, routes as log_level_routes};
 pub use metrics::{Exporters, Metrics};
 pub use routes::{Monitoring, routes};
 pub use span_metrics::SpanMetricsLayer;
@@ -61,6 +64,8 @@ pub struct Telemetry {
     tracer_provider: SdkTracerProvider,
     /// The meter, and the `/metrics` registry.
     pub metrics: Metrics,
+    /// The log filter, which `/logging` changes.
+    pub log_level: LogLevel,
 }
 
 impl Telemetry {
@@ -89,13 +94,14 @@ pub fn init(log_level: &str) -> Result<Telemetry, TelemetryError> {
     let metrics = Metrics::new(exporters, resource)?;
 
     let tracer = tracer_provider.tracer(INSTRUMENTATION_SCOPE);
+    let (log_level, log_filter) = LogLevel::new(log_level);
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
                 .json()
                 .with_current_span(false)
                 .with_span_list(true)
-                .with_filter(EnvFilter::new(log_level)),
+                .with_filter(log_filter),
         )
         .with(
             tracing_opentelemetry::layer()
@@ -112,6 +118,7 @@ pub fn init(log_level: &str) -> Result<Telemetry, TelemetryError> {
     Ok(Telemetry {
         tracer_provider,
         metrics,
+        log_level,
     })
 }
 

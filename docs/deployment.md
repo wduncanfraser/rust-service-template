@@ -62,11 +62,15 @@ dbmate version is pinned.
 The service listens on two ports:
 
 - **`SERVER_PORT` (8080)** serves the API, sign-in and logout. Route this one through the ingress.
-- **`SERVER_MANAGEMENT_PORT` (9090)** serves `/health/live`, `/health/ready` and `/metrics`, without authentication.
-  Never route it through an ingress: kubelet probes and Prometheus reach the pod's ports directly. A NetworkPolicy can
-  limit it further, for example to the monitoring namespace.
+- **`SERVER_MANAGEMENT_PORT` (9090)** serves `/health/live`, `/health/ready`, `/metrics` and `/logging`, without
+  authentication. Never route it through an ingress: kubelet probes and Prometheus reach the pod's ports directly. A
+  NetworkPolicy can limit it further, for example to the monitoring namespace.
 
 The API port doesn't serve the management paths, so exposing it never exposes them.
+
+`/logging` matters most: anyone who can reach it can turn logging off, or turn on debug or trace logging, which records
+more about each request (at `trace`, the HTTP libraries' output includes headers). To debug one pod, port-forward to
+its management port and change its filter there ([Observability](observability.md#logs)).
 
 ## Health probes
 

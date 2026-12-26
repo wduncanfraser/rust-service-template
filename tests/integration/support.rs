@@ -14,7 +14,7 @@ use rust_service_template::core::authorization::{
 };
 use rust_service_template::core::idempotency::{Idempotency, PurgeJobHandler};
 use rust_service_template::core::jobs::{JobHandler, Kind, Worker};
-use rust_service_template::telemetry::{Metrics, Monitoring};
+use rust_service_template::telemetry::{LogLevel, Metrics, Monitoring};
 use rust_service_template::todo::api::TodosHandler;
 use rust_service_template::todo::service::TodoService;
 use rust_service_template::todo_list::api::TodoListsHandler;
@@ -132,15 +132,17 @@ impl TestContext {
         self.management_with(Metrics::prometheus_only(), self.pool.clone())
     }
 
-    /// [`Self::management`], reading metrics from `metrics` and checking `health_pool` for `/health/ready`.
+    /// [`Self::management`], reading metrics from `metrics` and checking `health_pool` for `/health/ready`. Its
+    /// `/logging` changes a filter of its own, which no subscriber uses.
     pub fn management_with(&self, metrics: Metrics, health_pool: PgPool) -> crate::http_support::Client {
+        let (log_level, filter) = LogLevel::new("info");
+        // The handle works only while its layer exists: keep it for the rest of the run.
+        Box::leak(Box::new(filter));
         crate::http_support::Client {
-            app: app::management_router(Monitoring::new(
-                metrics,
-                health_pool,
-                self.redis.clone(),
-                self.openfga.clone(),
-            )),
+            app: app::management_router(
+                Monitoring::new(metrics, health_pool, self.redis.clone(), self.openfga.clone()),
+                log_level,
+            ),
             cookie: None,
         }
     }

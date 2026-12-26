@@ -1,12 +1,12 @@
 //! The management port's `/health/live`, `/health/ready` and `/metrics`, and the spans one request produces.
 
 use axum::body::Body;
-use axum::http::Request;
+use axum::http::{Method, Request};
 use opentelemetry::trace::{SpanKind, TraceId, TracerProvider as _};
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
 use rust_service_template::app::{self, AppState};
 use rust_service_template::config::Config;
-use rust_service_template::telemetry::{self, Metrics, SpanMetricsLayer};
+use rust_service_template::telemetry::{self, LogLevel, Metrics, SpanMetricsLayer};
 use serde_json::json;
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt as _;
@@ -16,7 +16,7 @@ use crate::support::{Test, TestContext, tests, user};
 pub fn tests() -> Vec<Test> {
     tests! {
         health: [reports_its_dependencies, starts_while_dependencies_are_down],
-        management: [is_apart_from_the_api],
+        management: [is_apart_from_the_api, changes_the_log_level],
         metrics: [cover_http_database_and_pool],
         tracing: [requests_trace_their_dependencies, incoming_trace_context_is_continued],
     }
@@ -45,7 +45,7 @@ async fn reports_its_dependencies(cx: TestContext) {
 async fn is_apart_from_the_api(cx: TestContext) {
     // The API port serves neither the probes nor the metrics, so exposing it never exposes them.
     let api = cx.signed_in(&user()).await;
-    for path in ["/health/live", "/health/ready", "/metrics"] {
+    for path in ["/health/live", "/health/ready", "/metrics", "/logging"] {
         assert_eq!(api.get(path).await.status, 404, "{path}");
         // Without a session, the session check answers first.
         assert_eq!(cx.anonymous().get(path).await.status, 401, "{path}");
@@ -54,6 +54,29 @@ async fn is_apart_from_the_api(cx: TestContext) {
     let management = cx.management();
     assert_eq!(management.get("/api/v1/todo-lists").await.status, 404);
     assert_eq!(management.get("/login").await.status, 404);
+}
+
+async fn changes_the_log_level(cx: TestContext) {
+    let management = cx.management();
+    let response = management.get("/logging").await;
+    assert_eq!(response.status, 200, "{response:?}");
+    assert_eq!(response.body, json!({"level": "info"}));
+
+    let response = management
+        .send(Method::PUT, "/logging", Some(json!({"level": "info,sqlx=debug"})))
+        .await;
+    assert_eq!(response.status, 200, "{response:?}");
+    assert_eq!(response.body, json!({"level": "sqlx=debug,info"}));
+
+    // Directives that don't parse change nothing.
+    let response = management
+        .send(Method::PUT, "/logging", Some(json!({"level": "not a [directive"})))
+        .await;
+    assert_eq!(response.status, 400, "{response:?}");
+    assert_eq!(
+        management.get("/logging").await.body,
+        json!({"level": "sqlx=debug,info"})
+    );
 }
 
 async fn starts_while_dependencies_are_down(cx: TestContext) {
@@ -76,7 +99,8 @@ async fn starts_while_dependencies_are_down(cx: TestContext) {
     let state = AppState::new(&config, Metrics::prometheus_only())
         .expect("startup doesn't wait for Postgres, Redis or OpenFGA");
     let mut management = cx.management();
-    management.app = app::management_router(state.monitoring.clone());
+    let (log_level, _filter) = LogLevel::new("info");
+    management.app = app::management_router(state.monitoring.clone(), log_level);
     let mut client = cx.anonymous();
     client.app = app::router(state);
     let live = management.get("/health/live").await;
