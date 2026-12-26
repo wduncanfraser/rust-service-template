@@ -39,6 +39,18 @@ The other standard variables apply too: `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPO
 `OTEL_TRACES_SAMPLER` (and `_ARG`) and `OTEL_RESOURCE_ATTRIBUTES`. gRPC export is plaintext; if the backend needs TLS,
 run a collector next to the service.
 
+**Sampling.** By default every request is traced (`parentbased_always_on`): its spans are recorded and, with export
+on, sent. Under heavy traffic that costs CPU in the service and storage in the backend. The usual setting in production
+is to keep a share of traces, chosen by trace id:
+
+```bash
+OTEL_TRACES_SAMPLER=parentbased_traceidratio
+OTEL_TRACES_SAMPLER_ARG=0.1   # keep 10% of new traces
+```
+
+A request that arrives with a `traceparent` follows the caller's choice, so each trace is kept or dropped whole. A
+request that isn't sampled still has a trace id in its logs and passes it on to OpenFGA; only its spans aren't recorded.
+
 ## Metrics
 
 Metrics are OpenTelemetry instruments, named by the semantic conventions. They include HTTP request duration, database
