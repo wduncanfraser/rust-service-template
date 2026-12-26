@@ -7,7 +7,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-cargo-chef = "=0.1.78"
+cargo-chef = "=0.1.79"
 cargo-deny = "=0.22.3"
 cargo-llvm-cov = "=0.9.4"
 openapi-to-rust = "=0.26.0"
