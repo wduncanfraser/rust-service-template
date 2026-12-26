@@ -13,8 +13,8 @@ what runs and what each piece needs.
 - unit and integration tests in one run, with coverage from [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov)
   (the generated API code left out) uploaded to Codecov (`codecov.yml`; needs a `CODECOV_TOKEN` secret);
 - API codegen drift: re-bundle the contracts, regenerate, then `git diff`;
-- DB drift: run the migrations image against Postgres (which rewrites the schema dump), check `.sqlx/` against the
-  migrated schema with `cargo sqlx prepare --check`, then `git diff`;
+- DB drift: run the migrations image's `dev` target against Postgres (which rewrites the schema dump), check `.sqlx/`
+  against the migrated schema with `cargo sqlx prepare --check`, then `git diff`;
 - image pin drift: `scripts/check-image-pins.sh`;
 - dependency checks with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) (`deny.toml`): licences (permissive
   only), banned crates (OpenSSL, since TLS is rustls) and sources (crates.io only). These are a required check;

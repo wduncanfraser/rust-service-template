@@ -85,11 +85,12 @@ services:
         condition: service_healthy
 
   dbmate:
-    # The migrations image (db/Dockerfile), with development overrides: mount the working tree's
-    # db/ so new migrations apply without a rebuild, and write db/schema.sql back after migrating
-    # (as root, since the image's non-root user can't write to the bind mount).
-    build: ./db
-    user: "0"
+    # The migrations image's dev target (db/Dockerfile): the upstream dbmate image, with the working
+    # tree's db/ mounted so new migrations apply without a rebuild, and db/schema.sql written back
+    # after migrating (with its pg_dump).
+    build:
+      context: ./db
+      target: dev
     command: --wait --wait-timeout 10s migrate --strict --verbose
     environment:
       DATABASE_URL: postgresql://db:5432/todo?sslmode=disable
