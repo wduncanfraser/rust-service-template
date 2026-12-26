@@ -51,7 +51,8 @@ Cargo workspace:
   `src/main.rs` (binary: config, logging, serve, graceful shutdown).
   - `config.rs`: environment variables with defaults; `Config::from_lookup` for tests.
   - `app.rs`: `AppState::new` (startup wiring) and `router` (routes and middleware); API routes are nested
-    under `API_BASE_PATH` (`/api/v1`). `management_router` serves `/health/live`, `/health/ready` and `/metrics` on
+    under `API_BASE_PATH` (`/api/v1`). `management_router` serves `/health/live`, `/health/ready`, `/metrics` and
+    `/logging` (the log filter: `telemetry::LogLevel`, a `reload` handle from `telemetry::init`) on
     `SERVER_MANAGEMENT_PORT` (9090), with none of the API's layers; the API port doesn't serve them. `main.rs` runs
     it as its own task, aborted last on shutdown.
   - `http/`: `problem` (`Problem`, shared `types`/`messages`, `parse_id`), `handler` (`respond!`, `user()`),

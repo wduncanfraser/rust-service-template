@@ -8,6 +8,17 @@ traces go nowhere until you turn export on.
 - **Format.** JSON on stdout, one object per line. Each request ends with an access-log line once it's answered.
 - **Correlation.** Every line written during a request lists its spans under `spans`, starting with the request's server
   span, which carries `request_id` and `trace_id`. A trace leads straight to its logs and back.
+- **Levels.** `LOG_LEVEL` sets the filter at startup: a level, or `tracing` directives such as
+  `info,tower_http=debug`. `/logging` on the management port changes it while the service runs, without a restart
+  that would lose the state you want to look at:
+
+  ```sh
+  curl localhost:9090/logging                                          # {"level":"info"}
+  curl -X PUT localhost:9090/logging -d '{"level":"info,sqlx=debug"}'  # {"level":"sqlx=debug,info"}
+  ```
+
+  A change applies to that replica until it restarts, and is logged at WARN with the old and new filters. Directives
+  that don't parse are a 400 and change nothing.
 - **Request ids.** The request id is the client's `X-Request-Id` if it's well-formed, and a generated one otherwise
   ([API at a glance](../README.md#api-at-a-glance)).
 
