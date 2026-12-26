@@ -46,6 +46,16 @@ async fn run(config: &Config, telemetry: &Telemetry) -> Result<(), Box<dyn std::
     let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.server.port));
     let listener = tokio::net::TcpListener::bind(address).await?;
     tracing::info!(%address, "listening");
+    let management_address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.server.management_port));
+    let management_listener = tokio::net::TcpListener::bind(management_address).await?;
+    tracing::info!(address = %management_address, "management listening");
+    // A task of its own, so the probes keep answering while the API drains. It's aborted last, on every return:
+    // probes and scrapes are short, and aborting ends any still in flight.
+    let mut management = AbortOnDrop(tokio::spawn(server::serve(
+        management_listener,
+        app::management_router(state.monitoring.clone()),
+        std::future::pending(),
+    )));
     let workers = state.jobs.start();
 
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -56,6 +66,7 @@ async fn run(config: &Config, telemetry: &Telemetry) -> Result<(), Box<dyn std::
 
     tokio::select! {
         result = &mut server => return Ok(result?),
+        result = &mut management.0 => return Ok(result??),
         () = shutdown_signal() => {}
     }
     tracing::info!(timeout = ?config.server.shutdown_timeout, "shutting down");
@@ -69,6 +80,15 @@ async fn run(config: &Config, telemetry: &Telemetry) -> Result<(), Box<dyn std::
     } else {
         tracing::warn!("shutdown timeout elapsed with requests still in flight");
         Ok(())
+    }
+}
+
+/// Aborts the task when dropped.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

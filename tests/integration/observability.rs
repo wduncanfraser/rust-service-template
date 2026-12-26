@@ -1,4 +1,4 @@
-//! `/health/live`, `/health/ready`, `/metrics`, and the spans one request produces.
+//! The management port's `/health/live`, `/health/ready` and `/metrics`, and the spans one request produces.
 
 use axum::body::Body;
 use axum::http::Request;
@@ -16,13 +16,14 @@ use crate::support::{Test, TestContext, tests, user};
 pub fn tests() -> Vec<Test> {
     tests! {
         health: [reports_its_dependencies, starts_while_dependencies_are_down],
+        management: [is_apart_from_the_api],
         metrics: [cover_http_database_and_pool],
         tracing: [requests_trace_their_dependencies, incoming_trace_context_is_continued],
     }
 }
 
 async fn reports_its_dependencies(cx: TestContext) {
-    let client = cx.anonymous();
+    let client = cx.management();
     let live = client.get("/health/live").await;
     assert_eq!(live.status, 200, "{live:?}");
     assert_eq!(live.body, json!({"status": "up"}));
@@ -39,6 +40,20 @@ async fn reports_its_dependencies(cx: TestContext) {
             "openfga": {"status": "up"},
         }})
     );
+}
+
+async fn is_apart_from_the_api(cx: TestContext) {
+    // The API port serves neither the probes nor the metrics, so exposing it never exposes them.
+    let api = cx.signed_in(&user()).await;
+    for path in ["/health/live", "/health/ready", "/metrics"] {
+        assert_eq!(api.get(path).await.status, 404, "{path}");
+        // Without a session, the session check answers first.
+        assert_eq!(cx.anonymous().get(path).await.status, 401, "{path}");
+    }
+    // Nor does the management port serve the API.
+    let management = cx.management();
+    assert_eq!(management.get("/api/v1/todo-lists").await.status, 404);
+    assert_eq!(management.get("/login").await.status, 404);
 }
 
 async fn starts_while_dependencies_are_down(cx: TestContext) {
@@ -60,14 +75,16 @@ async fn starts_while_dependencies_are_down(cx: TestContext) {
     .expect("config");
     let state = AppState::new(&config, Metrics::prometheus_only())
         .expect("startup doesn't wait for Postgres, Redis or OpenFGA");
+    let mut management = cx.management();
+    management.app = app::management_router(state.monitoring.clone());
     let mut client = cx.anonymous();
     client.app = app::router(state);
-    let live = client.get("/health/live").await;
+    let live = management.get("/health/live").await;
     assert_eq!(
         live.status, 200,
         "live: an outage doesn't get the service restarted: {live:?}"
     );
-    let response = client.get("/health/ready").await;
+    let response = management.get("/health/ready").await;
     assert_eq!(response.status, 503, "not ready until they answer: {response:?}");
     for name in ["postgres", "redis", "openfga"] {
         assert_eq!(response.body["details"][name]["status"], "down", "{name}: {response:?}");
@@ -97,11 +114,11 @@ async fn cover_http_database_and_pool(cx: TestContext) {
         tracing::subscriber::set_default(tracing_subscriber::registry().with(SpanMetricsLayer::new(metrics.meter())));
 
     let mut client = cx.signed_in(&user()).await;
-    client.app = cx.app_with_metrics(metrics);
+    client.app = cx.app_with_metrics(metrics.clone());
     assert_eq!(client.get("/api/v1/todos").await.status, 200);
     client.get("/no-such-path").await;
 
-    let response = client.get("/metrics").await;
+    let response = cx.management_with(metrics, cx.pool.clone()).get("/metrics").await;
     assert_eq!(response.status, 200);
     let body = String::from_utf8(response.raw.clone()).expect("UTF-8");
     let series = |name: &str, labels: &[&str]| {

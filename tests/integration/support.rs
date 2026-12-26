@@ -127,6 +127,24 @@ impl TestContext {
         })
     }
 
+    /// The management router (`/health/live`, `/health/ready`, `/metrics`), on this context's dependencies.
+    pub fn management(&self) -> crate::http_support::Client {
+        self.management_with(Metrics::prometheus_only(), self.pool.clone())
+    }
+
+    /// [`Self::management`], reading metrics from `metrics` and checking `health_pool` for `/health/ready`.
+    pub fn management_with(&self, metrics: Metrics, health_pool: PgPool) -> crate::http_support::Client {
+        crate::http_support::Client {
+            app: app::management_router(Monitoring::new(
+                metrics,
+                health_pool,
+                self.redis.clone(),
+                self.openfga.clone(),
+            )),
+            cookie: None,
+        }
+    }
+
     /// A client with no session.
     pub fn anonymous(&self) -> crate::http_support::Client {
         crate::http_support::Client {
