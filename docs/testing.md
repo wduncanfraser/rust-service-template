@@ -22,11 +22,20 @@ Integration tests (`tests/integration/`) run the whole service against real Post
   refresh run without Discord.
 - **Tracing.** `tests/integration/observability.rs` checks that a request's Postgres, Redis and OpenFGA spans share its
   trace, that consecutive requests get separate traces, and that an incoming `traceparent` is continued.
+- **Layout.** A file covers one area, such as todo lists, sessions or jobs. Its `tests! { ... }` lists the tests in
+  groups, each an endpoint or topic. A test is one behaviour, its function named as a sentence that reads after the
+  group: `todo_list_api::update::clears_description_with_null`.
+- **Running part of the suite.** A filter matches any part of a name, so it selects a file, a group or one test:
+
+  ```bash
+  cargo test --test integration todo_list_api::update
+  cargo test --test integration -- --list   # every test's name
+  ```
 
 To add an integration test:
 
 1. Write an `async fn name(cx: TestContext)` in a module under `tests/integration/`.
-2. List it in that module's `tests![...]`.
+2. List it in a group of that module's `tests! { ... }`.
 
 `TestContext` has the test's `pool`, the `authorization` service, and constructors for the services. For HTTP tests,
 `cx.signed_in(user)` returns a client with a stored session, and `cx.anonymous()` one without. Requests go through the

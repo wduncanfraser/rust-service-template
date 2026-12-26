@@ -15,20 +15,14 @@ use uuid::Uuid;
 use crate::support::{Test, TestContext, tests};
 
 pub fn tests() -> Vec<Test> {
-    tests![
-        insert_then_update_increments_the_version,
-        insert_never_overwrites_an_existing_id,
-        update_is_guarded_by_the_version_read,
-        get_unknown_id_is_not_found,
-        delete_removes_the_list_and_its_todos,
-        delete_unknown_id_is_not_found,
-        list_by_ids_pages_oldest_first,
-        list_by_ids_with_no_ids_is_empty,
-        read_snapshot_hides_concurrent_writes,
-        get_for_update_waits_for_the_lock_holder_to_commit,
-        get_for_update_times_out_on_a_locked_row,
-        get_for_update_does_not_wait_on_a_todo_being_created,
-    ]
+    tests! {
+        insert: [never_overwrites_an_existing_id],
+        update: [increments_the_version, is_guarded_by_the_version_read],
+        get: [unknown_id_is_not_found],
+        get_for_update: [waits_for_the_lock_holder_to_commit, times_out_on_a_locked_row, does_not_wait_on_a_todo_being_created],
+        delete: [removes_the_list_and_its_todos, an_unknown_id_is_not_found],
+        list: [by_ids_pages_oldest_first, by_ids_with_no_ids_is_empty, read_snapshot_hides_concurrent_writes],
+    }
 }
 
 pub fn page(page: u64, page_size: u32) -> PageRequest {
@@ -49,7 +43,7 @@ pub async fn insert_list(pool: &PgPool, name: &str) -> TodoList {
     repository::insert(&mut conn, &list).await.expect("insert list")
 }
 
-async fn insert_then_update_increments_the_version(cx: TestContext) {
+async fn increments_the_version(cx: TestContext) {
     let mut conn = cx.pool.acquire().await.expect("connection");
     let new = TodoListForSave {
         id: Uuid::new_v4(),
@@ -83,7 +77,7 @@ async fn insert_then_update_increments_the_version(cx: TestContext) {
     assert_eq!(updated.created_by_user_id, "user-1");
 }
 
-async fn insert_never_overwrites_an_existing_id(cx: TestContext) {
+async fn never_overwrites_an_existing_id(cx: TestContext) {
     let list = insert_list(&cx.pool, "First").await;
     let mut conn = cx.pool.acquire().await.expect("connection");
     let again = TodoListForSave {
@@ -96,7 +90,7 @@ async fn insert_never_overwrites_an_existing_id(cx: TestContext) {
     assert_eq!(repository::get(&mut conn, list.id).await.expect("get").name, "First");
 }
 
-async fn update_is_guarded_by_the_version_read(cx: TestContext) {
+async fn is_guarded_by_the_version_read(cx: TestContext) {
     let list = insert_list(&cx.pool, "First").await;
     let mut conn = cx.pool.acquire().await.expect("connection");
     let change = |name: &str| TodoListForSave {
@@ -114,7 +108,7 @@ async fn update_is_guarded_by_the_version_read(cx: TestContext) {
     assert_eq!(repository::get(&mut conn, list.id).await.expect("get").name, "Second");
 }
 
-async fn get_unknown_id_is_not_found(cx: TestContext) {
+async fn unknown_id_is_not_found(cx: TestContext) {
     let mut conn = cx.pool.acquire().await.expect("connection");
     let error = repository::get(&mut conn, Uuid::new_v4())
         .await
@@ -122,7 +116,7 @@ async fn get_unknown_id_is_not_found(cx: TestContext) {
     assert!(matches!(error, RepositoryError::NotFound), "{error:?}");
 }
 
-async fn delete_removes_the_list_and_its_todos(cx: TestContext) {
+async fn removes_the_list_and_its_todos(cx: TestContext) {
     let list = insert_list(&cx.pool, "Chores").await;
     let mut conn = cx.pool.acquire().await.expect("connection");
     let todo = TodoForSave {
@@ -145,7 +139,7 @@ async fn delete_removes_the_list_and_its_todos(cx: TestContext) {
     ));
 }
 
-async fn delete_unknown_id_is_not_found(cx: TestContext) {
+async fn an_unknown_id_is_not_found(cx: TestContext) {
     let mut conn = cx.pool.acquire().await.expect("connection");
     assert!(matches!(
         repository::delete(&mut conn, Uuid::new_v4(), None).await,
@@ -153,7 +147,7 @@ async fn delete_unknown_id_is_not_found(cx: TestContext) {
     ));
 }
 
-async fn list_by_ids_pages_oldest_first(cx: TestContext) {
+async fn by_ids_pages_oldest_first(cx: TestContext) {
     let first = insert_list(&cx.pool, "first").await;
     let second = insert_list(&cx.pool, "second").await;
     let third = insert_list(&cx.pool, "third").await;
@@ -181,7 +175,7 @@ async fn list_by_ids_pages_oldest_first(cx: TestContext) {
     assert!(!page_one.data.iter().chain(&page_two.data).any(|l| l.id == unlisted.id));
 }
 
-async fn list_by_ids_with_no_ids_is_empty(cx: TestContext) {
+async fn by_ids_with_no_ids_is_empty(cx: TestContext) {
     insert_list(&cx.pool, "exists").await;
     let mut conn = cx.pool.acquire().await.expect("connection");
     let empty = repository::list_by_ids(&mut conn, &[], page(1, 20))
@@ -218,7 +212,7 @@ async fn read_snapshot_hides_concurrent_writes(cx: TestContext) {
     assert_eq!(after.data.len(), 1);
 }
 
-async fn get_for_update_waits_for_the_lock_holder_to_commit(cx: TestContext) {
+async fn waits_for_the_lock_holder_to_commit(cx: TestContext) {
     let list = insert_list(&cx.pool, "before").await;
     let mut holder = cx.pool.begin().await.expect("begin");
     repository::get_for_update(&mut holder, list.id)
@@ -250,7 +244,7 @@ async fn get_for_update_waits_for_the_lock_holder_to_commit(cx: TestContext) {
     assert_eq!(locked.name, "after", "the waiter reads the committed row");
 }
 
-async fn get_for_update_times_out_on_a_locked_row(cx: TestContext) {
+async fn times_out_on_a_locked_row(cx: TestContext) {
     let list = insert_list(&cx.pool, "contended").await;
     let mut holder = cx.pool.begin().await.expect("begin");
     repository::get_for_update(&mut holder, list.id)
@@ -267,7 +261,7 @@ async fn get_for_update_times_out_on_a_locked_row(cx: TestContext) {
 
 /// A todo insert's foreign key check takes `FOR KEY SHARE` on its list until it commits; the update lock doesn't wait
 /// for it.
-async fn get_for_update_does_not_wait_on_a_todo_being_created(cx: TestContext) {
+async fn does_not_wait_on_a_todo_being_created(cx: TestContext) {
     let list = insert_list(&cx.pool, "creating").await;
     let mut creating = cx.pool.begin().await.expect("begin");
     sqlx::query("SELECT 1 FROM todo_list WHERE id = $1 FOR KEY SHARE")

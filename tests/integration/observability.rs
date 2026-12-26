@@ -14,16 +14,14 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use crate::support::{Test, TestContext, tests, user};
 
 pub fn tests() -> Vec<Test> {
-    tests!(
-        health_reports_its_dependencies,
-        starts_while_dependencies_are_down,
-        metrics_cover_http_database_and_pool,
-        requests_trace_their_dependencies,
-        incoming_trace_context_is_continued,
-    )
+    tests! {
+        health: [reports_its_dependencies, starts_while_dependencies_are_down],
+        metrics: [cover_http_database_and_pool],
+        tracing: [requests_trace_their_dependencies, incoming_trace_context_is_continued],
+    }
 }
 
-async fn health_reports_its_dependencies(cx: TestContext) {
+async fn reports_its_dependencies(cx: TestContext) {
     let client = cx.anonymous();
     let live = client.get("/health/live").await;
     assert_eq!(live.status, 200, "{live:?}");
@@ -92,7 +90,7 @@ async fn starts_while_dependencies_are_down(cx: TestContext) {
     );
 }
 
-async fn metrics_cover_http_database_and_pool(cx: TestContext) {
+async fn cover_http_database_and_pool(cx: TestContext) {
     let metrics = Metrics::prometheus_only();
     // The database metrics come from spans: capture this thread's (the request runs on it), not other tests'.
     let _subscriber =

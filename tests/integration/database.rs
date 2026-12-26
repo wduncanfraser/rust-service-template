@@ -11,10 +11,9 @@ use crate::support::{Test, TestContext, tests};
 const QUERY_CANCELED: &str = "57014";
 
 pub fn tests() -> Vec<Test> {
-    tests!(
-        statement_timeout_cancels_long_statements,
-        acquire_timeout_fails_instead_of_waiting
-    )
+    tests! {
+        timeouts: [statement_timeout_cancels_long_statements, acquire_timeout_fails_instead_of_waiting],
+    }
 }
 
 /// A one-connection pool with short limits, built the way the service builds its own, on the test's database.

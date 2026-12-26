@@ -13,20 +13,13 @@ use tokio::sync::Notify;
 use crate::support::{Test, TestContext, jobs_config, tests};
 
 pub fn tests() -> Vec<Test> {
-    tests![
-        started_workers_run_enqueued_jobs_until_stopped,
-        failed_job_is_retried_later_and_deleted_once_it_succeeds,
-        job_that_fails_its_kinds_max_attempts_times_is_dead,
-        run_that_outlasts_its_kinds_timeout_fails_and_is_retried,
-        job_is_reclaimed_once_its_lease_passes,
-        concurrent_workers_never_claim_the_same_job,
-        recurring_job_has_one_row_rescheduled_after_each_run,
-        sampling_the_queue_reports_due_dead_and_lag_per_kind,
-        purge_deletes_only_dead_and_orphaned_jobs_past_retention,
-        purge_deletes_more_than_one_batch,
-        purge_keeps_a_job_retried_while_it_waited,
-        recurring_job_claimed_without_recording_a_run_never_dies,
-    ]
+    tests! {
+        workers: [started_workers_run_enqueued_jobs_until_stopped, job_is_reclaimed_once_its_lease_passes, concurrent_workers_never_claim_the_same_job],
+        retries: [failed_job_is_retried_later_and_deleted_once_it_succeeds, job_that_fails_its_kinds_max_attempts_times_is_dead, run_that_outlasts_its_kinds_timeout_fails_and_is_retried],
+        recurring: [has_one_row_rescheduled_after_each_run, claimed_without_recording_a_run_never_dies],
+        sampling: [reports_due_dead_and_lag_per_kind],
+        purge: [deletes_only_dead_and_orphaned_jobs_past_retention, deletes_more_than_one_batch, keeps_a_job_retried_while_it_waited],
+    }
 }
 
 const FLAKY: Kind = Kind::new("test.flaky");
@@ -284,7 +277,7 @@ async fn concurrent_workers_never_claim_the_same_job(cx: TestContext) {
     assert_eq!(cx.job_count(FLAKY).await, 0);
 }
 
-async fn recurring_job_has_one_row_rescheduled_after_each_run(cx: TestContext) {
+async fn has_one_row_rescheduled_after_each_run(cx: TestContext) {
     let handler = Arc::new(Recurring::default());
 
     worker(&cx, 0, handler.clone()).run_due(10).await;
@@ -307,7 +300,7 @@ async fn recurring_job_has_one_row_rescheduled_after_each_run(cx: TestContext) {
     );
 }
 
-async fn sampling_the_queue_reports_due_dead_and_lag_per_kind(cx: TestContext) {
+async fn reports_due_dead_and_lag_per_kind(cx: TestContext) {
     for (kind, run_at, attempts, locked_until) in [
         (FLAKY.name, "now() - interval '10 minutes'", 0, "NULL"), // due, and the oldest
         (FLAKY.name, "now() - interval '1 minute'", 0, "NULL"),   // due
@@ -354,7 +347,7 @@ async fn sampling_the_queue_reports_due_dead_and_lag_per_kind(cx: TestContext) {
     assert_eq!(value("jobs_lag_seconds", RECURRING.name), 0.0);
 }
 
-async fn purge_deletes_only_dead_and_orphaned_jobs_past_retention(cx: TestContext) {
+async fn deletes_only_dead_and_orphaned_jobs_past_retention(cx: TestContext) {
     for (kind, dead, stale) in [
         (FLAKY.name, true, true), // purged
         (FLAKY.name, true, false),
@@ -397,7 +390,7 @@ async fn purge_deletes_only_dead_and_orphaned_jobs_past_retention(cx: TestContex
     );
 }
 
-async fn purge_deletes_more_than_one_batch(cx: TestContext) {
+async fn deletes_more_than_one_batch(cx: TestContext) {
     // 2,500 dead jobs past retention: more than two batches.
     sqlx::query(
         "INSERT INTO job (kind, payload, attempts, updated_at)
@@ -426,7 +419,7 @@ async fn purge_deletes_more_than_one_batch(cx: TestContext) {
 }
 
 /// The purge's batch is chosen before it waits on a row's lock. A dead job retried by hand meanwhile stays.
-async fn purge_keeps_a_job_retried_while_it_waited(cx: TestContext) {
+async fn keeps_a_job_retried_while_it_waited(cx: TestContext) {
     let id: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO job (kind, payload, attempts, updated_at)
          VALUES ($1, '{}'::jsonb, 20, now() - interval '2 days') RETURNING id",
@@ -454,7 +447,7 @@ async fn purge_keeps_a_job_retried_while_it_waited(cx: TestContext) {
 
 /// A recurring job's runs aren't counted as attempts, so claims whose runs are never recorded (a killed pod, say)
 /// don't kill it.
-async fn recurring_job_claimed_without_recording_a_run_never_dies(cx: TestContext) {
+async fn claimed_without_recording_a_run_never_dies(cx: TestContext) {
     let handler = Arc::new(Hanging::default());
     let worker = worker(&cx, 0, handler.clone());
     for claim in 1..=25 {

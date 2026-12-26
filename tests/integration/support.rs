@@ -40,13 +40,26 @@ const TEMPLATE_DATABASE: &str = "todo_template";
 /// A test: receives its own context.
 pub type Test = (String, fn(TestContext) -> Pin<Box<dyn Future<Output = ()>>>);
 
-/// Lists test functions as [`Test`]s named `module::function`.
+/// Lists a file's test functions, in groups, as [`Test`]s named `module::group::function`: `todo_list_api`'s
+/// `clears_description_with_null` in its `update` group is `todo_list_api::update::clears_description_with_null`.
+///
+/// ```ignore
+/// tests! {
+///     create: [creates_a_list, schema_violations_are_400],
+///     update: [clears_description_with_null],
+/// }
+/// ```
 macro_rules! tests {
-    ($($test:ident),+ $(,)?) => {
-        vec![$((
-            format!("{}::{}", module_path!().rsplit("::").next().unwrap_or_default(), stringify!($test)),
+    ($($group:ident: [$($test:ident),+ $(,)?]),+ $(,)?) => {
+        vec![$($((
+            format!(
+                "{}::{}::{}",
+                module_path!().rsplit("::").next().unwrap_or_default(),
+                stringify!($group),
+                stringify!($test),
+            ),
             (|cx| Box::pin($test(cx))) as fn($crate::support::TestContext) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>,
-        )),+]
+        )),+),+]
     };
 }
 pub(crate) use tests;

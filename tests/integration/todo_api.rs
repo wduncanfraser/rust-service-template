@@ -7,15 +7,13 @@ use crate::http_support::Client;
 use crate::support::{Test, TestContext, tests, user};
 
 pub fn tests() -> Vec<Test> {
-    tests!(
-        creates_and_gets_a_todo,
-        create_rejects_bad_names_and_unknown_lists,
-        a_todo_is_only_reachable_through_its_list,
-        update_completes_and_uncompletes,
-        update_requires_completed,
-        delete_removes_the_todo,
-        listings_filter_by_completion,
-    )
+    tests! {
+        create: [creates_and_gets_a_todo, rejects_bad_names_and_unknown_lists],
+        get: [a_todo_is_only_reachable_through_its_list],
+        update: [completes_and_uncompletes, requires_completed],
+        delete: [removes_the_todo],
+        listing: [filter_by_completion],
+    }
 }
 
 async fn new_list(client: &Client) -> String {
@@ -48,7 +46,7 @@ async fn creates_and_gets_a_todo(cx: TestContext) {
     assert_eq!(fetched.body["id"], todo["id"]);
 }
 
-async fn create_rejects_bad_names_and_unknown_lists(cx: TestContext) {
+async fn rejects_bad_names_and_unknown_lists(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let todos = new_list(&client).await;
     client
@@ -84,7 +82,7 @@ async fn a_todo_is_only_reachable_through_its_list(cx: TestContext) {
     assert_eq!(malformed.body["detail"], "Todo not found: todoId=not-a-uuid");
 }
 
-async fn update_completes_and_uncompletes(cx: TestContext) {
+async fn completes_and_uncompletes(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let todos = new_list(&client).await;
     let todo = new_todo(&client, &todos, "Task").await;
@@ -104,7 +102,7 @@ async fn update_completes_and_uncompletes(cx: TestContext) {
     assert!(undone.body.get("completedAt").is_none_or(Value::is_null), "{undone:?}");
 }
 
-async fn update_requires_completed(cx: TestContext) {
+async fn requires_completed(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let todos = new_list(&client).await;
     let todo = new_todo(&client, &todos, "Task").await;
@@ -119,7 +117,7 @@ async fn update_requires_completed(cx: TestContext) {
         .assert_problem(404, "not-found");
 }
 
-async fn delete_removes_the_todo(cx: TestContext) {
+async fn removes_the_todo(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let todos = new_list(&client).await;
     let todo = new_todo(&client, &todos, "Gone").await;
@@ -130,7 +128,7 @@ async fn delete_removes_the_todo(cx: TestContext) {
         .assert_problem(404, "not-found");
 }
 
-async fn listings_filter_by_completion(cx: TestContext) {
+async fn filter_by_completion(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let (first, second) = (new_list(&client).await, new_list(&client).await);
     let done = new_todo(&client, &first, "Done").await;

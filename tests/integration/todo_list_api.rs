@@ -11,25 +11,15 @@ use crate::support::{Test, TestContext, tests, user};
 use crate::todo_list_service::grant;
 
 pub fn tests() -> Vec<Test> {
-    tests!(
-        creates_a_list,
-        schema_violations_are_400,
-        no_or_forged_session_is_401,
-        lists_are_paged,
-        lists_created_together_page_in_one_order,
-        paging_bounds_are_400,
-        unknown_and_malformed_ids_are_404,
-        only_canonical_ids_are_accepted,
-        another_users_list_is_404,
-        update_clears_description_with_null,
-        delete_removes_the_list_and_its_todos,
-        shared_lists_are_listed_and_viewers_cant_write,
-        unknown_routes_are_problem_404,
-        request_ids_are_echoed,
-        wrong_methods_are_problem_405,
-        request_bodies_are_capped,
-        cors_allows_the_configured_origins,
-    )
+    tests! {
+        create: [creates_a_list, schema_violations_are_400, no_or_forged_session_is_401],
+        listing: [lists_are_paged, lists_created_together_page_in_one_order, paging_bounds_are_400],
+        get: [unknown_and_malformed_ids_are_404, only_canonical_ids_are_accepted, another_users_list_is_404],
+        update: [clears_description_with_null],
+        delete: [removes_the_list_and_its_todos],
+        sharing: [shared_lists_are_listed_and_viewers_cant_write],
+        http: [unknown_routes_are_problem_404, request_ids_are_echoed, wrong_methods_are_problem_405, request_bodies_are_capped, cors_allows_the_configured_origins],
+    }
 }
 
 const LISTS: &str = "/api/v1/todo-lists";
@@ -229,7 +219,7 @@ async fn another_users_list_is_404(cx: TestContext) {
     other.get(&list_path(&list)).await.assert_problem(404, "not-found");
 }
 
-async fn update_clears_description_with_null(cx: TestContext) {
+async fn clears_description_with_null(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let list = create(&client, json!({"name": "Before", "description": "Old"})).await;
     let updated = client
@@ -243,7 +233,7 @@ async fn update_clears_description_with_null(cx: TestContext) {
     );
 }
 
-async fn delete_removes_the_list_and_its_todos(cx: TestContext) {
+async fn removes_the_list_and_its_todos(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let list = create(&client, json!({"name": "Doomed"})).await;
     let todo = client
