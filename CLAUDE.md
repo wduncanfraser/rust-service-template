@@ -225,9 +225,10 @@ private.
   and fresh ids. `TestResponse::assert_problem(status, kind)` checks a Problem Details response.
 - Telemetry tests capture spans on the test's own thread (`tracing::subscriber::set_default`; see `observability.rs`),
   and pass their own `Metrics::prometheus_only()` to `app_with_metrics`. Test futures are therefore not `Send`: the
-  runner `block_on`s each one on its test thread. Register a test by adding the `async fn name(cx: TestContext)` to its
-  module's `tests![...]`. Image tags in `support.rs` must match `compose.yaml`
-  (`scripts/check-image-pins.sh`).
+  runner `block_on`s each one on its test thread. Register a test by adding the `async fn name(cx: TestContext)` to a
+  group in its module's `tests! { group: [...], ... }`; it's named `module::group::function`, so name the function as a
+  sentence that reads after the group (`update: [clears_description_with_null]`). Image tags in `support.rs` must match
+  `compose.yaml` (`scripts/check-image-pins.sh`).
 
 ### Database Migrations
 

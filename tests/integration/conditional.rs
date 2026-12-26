@@ -10,20 +10,10 @@ use crate::support::{Test, TestContext, tests, user};
 use crate::todo_list_service::grant;
 
 pub fn tests() -> Vec<Test> {
-    tests!(
-        list_versions_and_etags,
-        list_update_with_a_matching_if_match_applies,
-        list_update_with_a_stale_or_weak_if_match_is_412,
-        malformed_if_match_is_400,
-        concurrent_updates_with_one_etag_one_wins,
-        list_delete_honours_if_match,
-        if_match_on_a_missing_list_is_404,
-        no_write_access_is_403_or_404_never_412,
-        idempotent_replay_carries_the_stored_etag,
-        todo_versions_and_etags,
-        todo_update_keeps_the_completion_time,
-        todo_update_and_delete_honour_if_match,
-    )
+    tests! {
+        todo_list: [carries_its_version_as_an_etag, update_with_a_matching_if_match_applies, update_with_a_stale_or_weak_if_match_is_412, malformed_if_match_is_400, concurrent_updates_with_one_etag_one_wins, delete_honours_if_match, if_match_on_a_missing_list_is_404, no_write_access_is_403_or_404_never_412, idempotent_replay_carries_the_stored_etag],
+        todo: [carries_its_own_version_as_an_etag, update_keeps_the_completion_time, update_and_delete_honour_if_match],
+    }
 }
 
 const LISTS: &str = "/api/v1/todo-lists";
@@ -86,7 +76,7 @@ fn assert_precondition_failed(response: &TestResponse) {
     assert!(response.body.get("errors").is_none(), "{response:?}");
 }
 
-async fn list_versions_and_etags(cx: TestContext) {
+async fn carries_its_version_as_an_etag(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let created = create_list(&client).await;
     assert_eq!(created.status, 201, "{created:?}");
@@ -106,7 +96,7 @@ async fn list_versions_and_etags(cx: TestContext) {
     assert_eq!(client.get(&format!("{LISTS}/{list_id}")).await.header("etag"), r#""2""#);
 }
 
-async fn list_update_with_a_matching_if_match_applies(cx: TestContext) {
+async fn update_with_a_matching_if_match_applies(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     for if_match in [r#""1""#, "*", r#""7", "1""#] {
         let list = create_list(&client).await.body;
@@ -116,7 +106,7 @@ async fn list_update_with_a_matching_if_match_applies(cx: TestContext) {
     }
 }
 
-async fn list_update_with_a_stale_or_weak_if_match_is_412(cx: TestContext) {
+async fn update_with_a_stale_or_weak_if_match_is_412(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     for if_match in [r#""2""#, r#"W/"1""#] {
         let list = create_list(&client).await.body;
@@ -159,7 +149,7 @@ async fn concurrent_updates_with_one_etag_one_wins(cx: TestContext) {
     assert_eq!(client.get(&format!("{LISTS}/{}", id(&list))).await.body["version"], 2);
 }
 
-async fn list_delete_honours_if_match(cx: TestContext) {
+async fn delete_honours_if_match(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let list = create_list(&client).await.body;
     let path = format!("{LISTS}/{}", id(&list));
@@ -222,7 +212,7 @@ async fn idempotent_replay_carries_the_stored_etag(cx: TestContext) {
     assert_eq!((replay.status.as_u16(), replay.header("etag")), (201, r#""1""#));
 }
 
-async fn todo_versions_and_etags(cx: TestContext) {
+async fn carries_its_own_version_as_an_etag(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let list = create_list(&client).await.body;
     let todo = create_todo(&client, id(&list)).await;
@@ -239,7 +229,7 @@ async fn todo_versions_and_etags(cx: TestContext) {
     assert_eq!(client.get(&format!("{LISTS}/{}", id(&list))).await.body["version"], 1);
 }
 
-async fn todo_update_keeps_the_completion_time(cx: TestContext) {
+async fn update_keeps_the_completion_time(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let list = create_list(&client).await.body;
     let todo = create_todo(&client, id(&list)).await;
@@ -252,7 +242,7 @@ async fn todo_update_keeps_the_completion_time(cx: TestContext) {
     assert_eq!(again.body["version"], 3);
 }
 
-async fn todo_update_and_delete_honour_if_match(cx: TestContext) {
+async fn update_and_delete_honour_if_match(cx: TestContext) {
     let client = cx.signed_in(&user()).await;
     let list = create_list(&client).await.body;
     let todo = create_todo(&client, id(&list)).await;

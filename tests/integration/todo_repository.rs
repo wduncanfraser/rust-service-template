@@ -11,13 +11,13 @@ use crate::support::{Test, TestContext, tests};
 use crate::todo_list_repository::{insert_list, page};
 
 pub fn tests() -> Vec<Test> {
-    tests![
-        insert_then_update_sets_completion,
-        insert_into_unknown_list_violates_a_constraint,
-        get_through_another_list_is_not_found,
-        delete_through_another_list_is_not_found,
-        list_in_lists_filters_and_pages,
-    ]
+    tests! {
+        insert: [into_an_unknown_list_violates_a_constraint],
+        update: [sets_completion],
+        get: [through_another_list_is_not_found],
+        delete: [through_another_list_finds_nothing],
+        list: [in_lists_filters_and_pages],
+    }
 }
 
 fn new_todo(list_id: Uuid, name: &str, completed: bool) -> TodoForSave {
@@ -35,7 +35,7 @@ async fn insert(pool: &PgPool, todo: &TodoForSave) -> Todo {
     repository::insert(&mut conn, todo).await.expect("insert todo")
 }
 
-async fn insert_then_update_sets_completion(cx: TestContext) {
+async fn sets_completion(cx: TestContext) {
     let list = insert_list(&cx.pool, "Chores").await;
     let new = new_todo(list.id, "Sweep", false);
     let inserted = insert(&cx.pool, &new).await;
@@ -66,7 +66,7 @@ async fn insert_then_update_sets_completion(cx: TestContext) {
     assert_eq!(updated.created_at, inserted.created_at);
 }
 
-async fn insert_into_unknown_list_violates_a_constraint(cx: TestContext) {
+async fn into_an_unknown_list_violates_a_constraint(cx: TestContext) {
     let mut conn = cx.pool.acquire().await.expect("connection");
     let error = repository::insert(&mut conn, &new_todo(Uuid::new_v4(), "Orphan", false))
         .await
@@ -74,7 +74,7 @@ async fn insert_into_unknown_list_violates_a_constraint(cx: TestContext) {
     assert!(matches!(error, RepositoryError::ConstraintViolation(_)), "{error:?}");
 }
 
-async fn get_through_another_list_is_not_found(cx: TestContext) {
+async fn through_another_list_is_not_found(cx: TestContext) {
     let home = insert_list(&cx.pool, "Home").await;
     let work = insert_list(&cx.pool, "Work").await;
     let todo = insert(&cx.pool, &new_todo(home.id, "Dishes", false)).await;
@@ -90,7 +90,7 @@ async fn get_through_another_list_is_not_found(cx: TestContext) {
     ));
 }
 
-async fn delete_through_another_list_is_not_found(cx: TestContext) {
+async fn through_another_list_finds_nothing(cx: TestContext) {
     let home = insert_list(&cx.pool, "Home").await;
     let work = insert_list(&cx.pool, "Work").await;
     let todo = insert(&cx.pool, &new_todo(home.id, "Dishes", false)).await;
@@ -113,7 +113,7 @@ async fn delete_through_another_list_is_not_found(cx: TestContext) {
     ));
 }
 
-async fn list_in_lists_filters_and_pages(cx: TestContext) {
+async fn in_lists_filters_and_pages(cx: TestContext) {
     let home = insert_list(&cx.pool, "Home").await;
     let work = insert_list(&cx.pool, "Work").await;
     let other = insert_list(&cx.pool, "Not requested").await;
