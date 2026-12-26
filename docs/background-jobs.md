@@ -32,7 +32,7 @@ Jobs today: `authorization.delete_tuples` ([Authorization](authorization.md)), `
   OpenFGA outage.
 - **Dead jobs.** A job that has used up its kind's `max_attempts` is dead. It's kept, with its `last_error`, for you to
   inspect, and it's never claimed again.
-- **Workers.** Each replica runs up to `JOBS_WORKERS` jobs at once (default 2). With `0`, a replica runs no jobs and
+- **Workers.** Each replica runs up to `JOBS_WORKERS` jobs at once (default 8). With `0`, a replica runs no jobs and
   only serves requests; it can still enqueue them. An idle worker looks for due jobs every `JOBS_POLL_INTERVAL` (default
   `1s`). While Postgres is down, each failed look doubles the wait before the next, up to 30 seconds, so an outage is
   logged a few times a minute instead of every second. On shutdown, workers finish their current jobs within

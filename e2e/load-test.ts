@@ -1,11 +1,24 @@
 import { check } from 'k6';
+import { SharedArray } from 'k6/data';
 import http from 'k6/http';
 import { TodoClient } from './generated/todo.ts';
 import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
 
 const baseUrl: string = __ENV.BASE_URL ?? "http://localhost:8080/api/v1";
-const cookie: string = __ENV.COOKIE
+const cookieName: string = __ENV.COOKIE_NAME ?? "example-cookie-id";
+// The cookie is set for the API's origin: scheme, host and port.
+const origin: string = baseUrl.match(/^[a-z]+:\/\/[^/]+/i)![0];
 const todoClient = new TodoClient({ baseUrl });
+
+// One session cookie per user: SESSIONS_FILE (a JSON array, as seed-sessions.sh writes) runs each virtual user
+// as its own user, and COOKIE runs every virtual user as one user.
+const sessionsFile: string | undefined = __ENV.SESSIONS_FILE;
+const cookies: string[] = sessionsFile
+    ? new SharedArray("sessions", () => JSON.parse(open(sessionsFile)))
+    : [__ENV.COOKIE];
+if (cookies.length === 0 || !cookies[0]) {
+  throw new Error("Set SESSIONS_FILE or COOKIE: see README.md");
+}
 
 export const options = {
   vus: 500,
@@ -15,7 +28,7 @@ export const options = {
 
 export default function() {
   const jar = http.cookieJar();
-  jar.set('http://localhost:8080', 'example-cookie-id', cookie);
+  jar.set(origin, cookieName, cookies[(__VU - 1) % cookies.length]);
 
   // List todo lists up front
   const initialListResponse = todoClient.listTodoLists(
