@@ -22,8 +22,8 @@ pub struct Config {
 pub struct Server {
     /// `SERVER_PORT`: the API, sign-in and logout. Default `8080`.
     pub port: u16,
-    /// `SERVER_MANAGEMENT_PORT`: `/health/live`, `/health/ready` and `/metrics`, apart from the API, so exposing the
-    /// API port never exposes them. Default `9090`.
+    /// `SERVER_MANAGEMENT_PORT`: `/health/live`, `/health/ready`, `/metrics` and `/logging`, apart from the API, so
+    /// exposing the API port never exposes them. Default `9090`.
     pub management_port: u16,
     /// `SERVER_SHUTDOWN_TIMEOUT`: how long in-flight requests may run after a shutdown signal, as a
     /// duration such as `15s`. Default `15s`.

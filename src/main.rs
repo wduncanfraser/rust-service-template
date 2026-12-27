@@ -40,8 +40,8 @@ async fn main() -> ExitCode {
     code
 }
 
-/// Raises the soft open-files limit to the hard limit, as Go's runtime and the JVM do. Each connection is a file, and
-/// containers often start with a soft limit of 1024, which would cap the service at about 1,000 connections.
+/// Raises the soft open-files limit to the hard limit. Each connection is a file, and containers often start with a
+/// soft limit of 1024, which would cap the service at about 1,000 connections.
 fn raise_open_files_limit() {
     match rlimit::increase_nofile_limit(u64::MAX) {
         Ok(limit) => tracing::info!(limit, "open files limit"),

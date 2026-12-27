@@ -34,7 +34,7 @@ src/                  the service
   app.rs              the router, its middleware, and startup wiring
   http/               the server, Problem Details, request ids, access log, rejection rewrite, paging parameters
   authn/              sessions, signed cookies, Discord OAuth, /login /callback /sessions, POST /logout
-  telemetry/          logs, traces and metrics setup, the server span and HTTP metrics, /health/* and /metrics
+  telemetry/          logs, traces and metrics setup, the server span and HTTP metrics, /health/*, /metrics, /logging
   core/               shared building blocks: connection pool, paging, repository and service errors,
                       validation, authorization
   todo_list/, todo/   feature modules: domain types, repositories, services and API handlers
@@ -70,8 +70,8 @@ docs/                 topic documentation (below)
 Or run everything, the service included, with `docker compose up`. Compose won't start the service without `.env`.
 
 The service listens on `http://localhost:8080`. The API is under `/api/v1`. Compose publishes Postgres on 5432, Valkey
-on 6379 and OpenFGA on 8081. Traces are recorded but exported nowhere by default;
-[Observability](docs/observability.md#tracing) shows how to send them to an OTLP backend.
+on 6379, OpenFGA on 8081, and the management port (health, metrics and the log level) on 9090. Traces are recorded but
+exported nowhere by default; [Observability](docs/observability.md#tracing) shows how to send them to an OTLP backend.
 
 Store names aren't unique in OpenFGA. Without `OPENFGA_STOREID`, the service looks the store up by name on first use,
 and the lookup fails if no store, or more than one, has that name. Provisioning (`fga/provision`) creates exactly one
@@ -174,8 +174,8 @@ the other members and the error items are described in [API](docs/api.md#errors)
 | [Idempotency keys](docs/idempotency.md) | Safe retries of the creates |
 | [Concurrent updates](docs/concurrency.md) | Versions, `ETag` and `If-Match` |
 | [Observability](docs/observability.md) | Logs, traces, metrics and health |
-| [Database](docs/database.md) | Migrations and the sqlx query cache |
-| [Deployment](docs/deployment.md) | The service and migrations images, health probes |
+| [Database](docs/database.md) | Migrations, the sqlx query cache, changing the schema safely, pool size |
+| [Deployment](docs/deployment.md) | The service and migrations images, shutdown, ports, health probes, limits and timeouts |
 | [Testing](docs/testing.md) | Unit, integration and load tests |
 | [Continuous integration](docs/ci.md) | The CI jobs, the merge queue, Dependabot and image pins |
 | [Customizing](docs/customizing.md) | Renaming the template, replacing the example API, adding a feature module |
