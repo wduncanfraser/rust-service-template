@@ -98,8 +98,8 @@ impl AppState {
     }
 }
 
-/// Builds the management router: `/health/live`, `/health/ready`, `/metrics` and `/logging`, served on the management port. It has
-/// none of the API's layers, so probes and scrapes aren't traced, logged or counted as requests.
+/// Builds the management router: `/health/live`, `/health/ready`, `/metrics` and `/logging`, served on the management
+/// port. It has none of the API's layers, so probes and scrapes aren't traced, logged or counted as requests.
 pub fn management_router(monitoring: Monitoring, log_level: LogLevel) -> Router {
     telemetry::routes(monitoring).merge(telemetry::log_level_routes(log_level))
 }
