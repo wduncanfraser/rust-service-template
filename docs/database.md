@@ -37,3 +37,22 @@ version is still serving, so each migration must work with both.
   the limit, the migration fails instead, and you run it again later.
 - **Build indexes without locking.** On a large table, use `CREATE INDEX CONCURRENTLY`, which doesn't block writes. It
   can't run inside a transaction, so start that migration with `-- migrate:up transaction:false`.
+
+## Pool size
+
+The service keeps a pool of database connections, and a request or job waits for a free one.
+
+- **Per replica.** Each replica has its own pool of `DATABASE_POOLSIZE` connections (10 by default), shared by the API
+  and the job workers. The pool opens connections as they're needed, up to that many.
+- **The budget.** Every replica's pool, plus migrations, admin sessions and anything else on the server, must fit under
+  Postgres's `max_connections` (100 by default). Leave a margin: with the default of 10, that's about 8 replicas. In
+  compose, OpenFGA's own database is on the same server.
+- **Bigger isn't automatically faster.** Postgres does the work on its CPU cores. Past a few connections per core, extra
+  connections wait inside Postgres instead of in the pool. A common starting point is about twice the database's cores.
+- **When to raise it.** When requests wait for a connection while the database still has CPU to spare.
+  `db_client_connection_count` with `db_client_connection_state="used"` reaching `db_client_connection_max` means every
+  connection is busy, and later requests wait.
+- **What it buys.** Once the service's own CPUs are the limit, a bigger pool mostly shortens the slowest responses (the
+  ones that waited for a connection); it adds little throughput.
+- **More replicas than the budget allows.** Put a connection pooler such as PgBouncer in front of Postgres. In its
+  transaction mode, check the driver's prepared-statement settings first.

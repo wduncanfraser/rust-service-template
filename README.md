@@ -107,7 +107,7 @@ Environment variables; unset ones take the defaults.
 | `DATABASE_URL` | `postgres://localhost:5432/todo?sslmode=disable` | Postgres URL, without credentials |
 | `DATABASE_USER` | `todo` | Database role |
 | `DATABASE_PASSWORD` | `todo` | Its password (never logged) |
-| `DATABASE_POOLSIZE` | `10` | Maximum pool connections |
+| `DATABASE_POOLSIZE` | `10` | Maximum pool connections; see [Pool size](docs/database.md#pool-size) |
 | `DATABASE_ACQUIRETIMEOUT` | `5s` | The longest a request or job waits for a pool connection; past it the call fails (a request gets a 500, and the cause is logged) |
 | `DATABASE_STATEMENTTIMEOUT` | `30s` | Postgres `statement_timeout` on every pooled connection; a statement that runs longer is cancelled, failing the call the same way |
 | `OPENFGA_APIURL` | `http://localhost:8081` | OpenFGA's gRPC endpoint |
