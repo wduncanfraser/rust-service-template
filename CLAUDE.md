@@ -48,7 +48,8 @@ Cargo workspace:
   variant per status (`CreateTodoListResponse::Created`, `::Default(StatusCode, ApiProblem)`) and an axum router
   (`build_router`) that validates requests against the spec before calling the trait.
 - **Root crate (`rust-service-template`):** `src/lib.rs` (library, so integration tests can build the app) and
-  `src/main.rs` (binary: config, logging, serve, graceful shutdown).
+  `src/main.rs` (binary: config, logging, the open-files limit raised to the hard limit (`rlimit`), serve, graceful
+  shutdown).
   - `config.rs`: environment variables with defaults; `Config::from_lookup` for tests.
   - `app.rs`: `AppState::new` (startup wiring) and `router` (routes and middleware); API routes are nested
     under `API_BASE_PATH` (`/api/v1`). `management_router` serves `/health/live`, `/health/ready`, `/metrics` and

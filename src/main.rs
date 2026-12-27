@@ -26,6 +26,7 @@ async fn main() -> ExitCode {
         }
     };
     middleware::install_panic_hook();
+    raise_open_files_limit();
 
     let code = match run(&config, &telemetry).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -37,6 +38,15 @@ async fn main() -> ExitCode {
     // Shutdown blocks while it flushes spans: keep it off the async workers.
     let _ = tokio::task::spawn_blocking(move || telemetry.shutdown()).await;
     code
+}
+
+/// Raises the soft open-files limit to the hard limit, as Go's runtime and the JVM do. Each connection is a file, and
+/// containers often start with a soft limit of 1024, which would cap the service at about 1,000 connections.
+fn raise_open_files_limit() {
+    match rlimit::increase_nofile_limit(u64::MAX) {
+        Ok(limit) => tracing::info!(limit, "open files limit"),
+        Err(error) => tracing::warn!(%error, "couldn't raise the open files limit"),
+    }
 }
 
 /// Serves and runs the job workers until a shutdown signal, then gives in-flight requests and running jobs up to the

@@ -82,6 +82,10 @@ its management port and change its filter there ([Observability](observability.m
 - **Bounded waits.** Requests fail fast while Postgres is down, instead of queueing: a wait for a pool connection is
   bounded by `DATABASE_ACQUIRETIMEOUT`, and each statement by `DATABASE_STATEMENTTIMEOUT`
   ([Configuration](../README.md#configuration)).
+- **Open files.** Each connection uses a file descriptor. At startup the service raises its soft open-files limit to
+  the hard limit, as Go's runtime and the JVM do, so Docker's default soft limit of 1024 doesn't cap it at about 1,000
+  connections; the startup log's `open files limit` line shows the result. To go higher, raise the hard limit
+  (`ulimits` in compose, or the container runtime's default).
 - **Clients.** A client has 10 seconds to send a request's headers, and a kept-alive connection waiting for its next
   request is closed after the same 10 seconds. Reading a request's body has no time limit: the ingress or proxy in front
   reads the body before passing the request on, and drops a client that sends it too slowly.
