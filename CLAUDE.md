@@ -64,8 +64,9 @@ Cargo workspace:
     (`GET /login`, `/callback`, `/sessions`; `POST /logout`) and `require_session`.
   - `telemetry/`: `init` (JSON logs; tracer and meter providers from `OTEL_*`; process and Tokio metrics), `Metrics`
     (the meter and the `/metrics` registry), `http` (`trace`: the server span and `http.server.request.duration`;
-    `record_route`), `SpanMetricsLayer` (DB spans → `db.client.operation.duration`), and `routes` (`/health/live`,
-    `/health/ready`, `/metrics`, the pool gauges, with `Monitoring`).
+    `record_route`), `SpanMetricsLayer` (DB spans → `db.client.operation.duration`), `routes` (`/health/live`,
+    `/health/ready`, `/metrics`, the pool gauges, with `Monitoring`), and `log_level` (`LogLevel`, the reloadable log
+    filter, and `/logging`).
   - `core/`: `database` (pool with `DATABASE_ACQUIRETIMEOUT` and `statement_timeout`, `begin_read_snapshot`), `page`
     (`PageRequest`, `Page<T>`), `repository` (`RepositoryError`/`RepositoryResult`, `expect_one`,
     `set_local_lock_timeout`), `service` (`Unexpected`), `validation` (`Validator`, rules such as `item_name()`),

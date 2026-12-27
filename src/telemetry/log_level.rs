@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde::{Deserialize, Serialize};
+use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::{EnvFilter, Registry, reload};
 
 /// The log filter's handle: what [`super::init`] installed, as `LOG_LEVEL` set it, until changed.
@@ -46,14 +47,24 @@ impl LogLevel {
         Ok(self.0.with_current(ToString::to_string)?)
     }
 
-    /// Replaces the filter with `directives`.
+    /// Replaces the filter with `directives`, and logs the change at WARN. The line is written while the more verbose
+    /// of the old and new filters applies, so it shows even when the new one is `error` or `off`.
     ///
     /// # Errors
     ///
     /// Fails, changing nothing, if `directives` doesn't parse or the layer is gone.
     pub fn set(&self, directives: &str) -> Result<(), LogLevelError> {
         let filter = EnvFilter::try_new(directives)?;
-        Ok(self.0.reload(filter)?)
+        let from = self.current()?;
+        let quieter = filter.max_level_hint().is_some_and(|hint| hint < LevelFilter::WARN);
+        if quieter {
+            tracing::warn!(%from, to = directives, "log level changed");
+        }
+        self.0.reload(filter)?;
+        if !quieter {
+            tracing::warn!(%from, to = directives, "log level changed");
+        }
+        Ok(())
     }
 }
 
@@ -85,12 +96,8 @@ async fn set(State(level): State<LogLevel>, body: Bytes) -> Response {
         )
             .into_response();
     };
-    let from = level.current().unwrap_or_default();
     match level.set(&to) {
-        Ok(()) => {
-            tracing::warn!(%from, %to, "log level changed");
-            current(State(level)).await
-        }
+        Ok(()) => current(State(level)).await,
         Err(error @ LogLevelError::Invalid(_)) => (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
         Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
     }
@@ -142,12 +149,33 @@ mod tests {
 
             level.set("debug").expect("valid");
             assert_eq!(level.current().expect("current"), "debug");
+            captured.take();
             tracing::debug!("shown");
             assert!(captured.take().contains("shown"));
 
             level.set("warn").expect("valid");
+            captured.take();
             tracing::info!("hidden again");
             assert_eq!(captured.take(), "");
+        });
+    }
+
+    #[test]
+    fn a_change_is_logged_whatever_the_new_filter() {
+        let (level, filter) = LogLevel::new("info");
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(move || writer.clone())
+                .with_filter(filter),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            for to in ["off", "debug", "error", "warn"] {
+                level.set(to).expect("valid");
+                let logged = captured.take();
+                assert!(logged.contains("log level changed"), "to {to}: {logged:?}");
+            }
         });
     }
 

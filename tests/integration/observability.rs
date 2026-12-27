@@ -1,4 +1,5 @@
-//! The management port's `/health/live`, `/health/ready` and `/metrics`, and the spans one request produces.
+//! The management port's `/health/live`, `/health/ready`, `/metrics` and `/logging`, and the spans one request
+//! produces.
 
 use axum::body::Body;
 use axum::http::{Method, Request};

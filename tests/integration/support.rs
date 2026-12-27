@@ -127,7 +127,7 @@ impl TestContext {
         })
     }
 
-    /// The management router (`/health/live`, `/health/ready`, `/metrics`), on this context's dependencies.
+    /// The management router (`/health/live`, `/health/ready`, `/metrics`, `/logging`), on this context's dependencies.
     pub fn management(&self) -> crate::http_support::Client {
         self.management_with(Metrics::prometheus_only(), self.pool.clone())
     }

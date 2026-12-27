@@ -1,7 +1,7 @@
 # Deployment
 
-A release ships two images: the service, and the migrations that must run before it. This doc covers both, and how to
-point Kubernetes probes at the service.
+A release ships two images: the service, and the migrations that must run before it. This doc covers both, then
+shutdown, the ports, the Kubernetes probes, the service's limits and timeouts, and the metrics.
 
 ## Service image
 
@@ -78,14 +78,22 @@ its management port and change its filter there ([Observability](observability.m
   `startupProbe`, if you use one) at `/health/ready`, both on the management port.
 - **Why.** Liveness checks only the process. A Postgres, Redis or OpenFGA outage then takes replicas out of the load
   balancer instead of restarting them, which wouldn't bring the dependency back.
+- **Under load.** `/health/ready` checks Postgres through the service's own pool, and each check has 2 seconds. If every
+  connection stays busy for longer than that, the check fails and the replica leaves the load balancer until a
+  connection frees up. Size the pool so that normal peaks don't do this ([Pool size](database.md#pool-size)).
 - **During shutdown.** The management port closes last, so the probes keep answering while in-flight requests finish.
+
+What the endpoints check is in [Observability](observability.md#health).
+
+## Limits and timeouts
+
 - **Bounded waits.** Requests fail fast while Postgres is down, instead of queueing: a wait for a pool connection is
   bounded by `DATABASE_ACQUIRETIMEOUT`, and each statement by `DATABASE_STATEMENTTIMEOUT`
   ([Configuration](../README.md#configuration)).
-- **Open files.** Each connection uses a file descriptor. At startup the service raises its soft open-files limit to
-  the hard limit, as Go's runtime and the JVM do, so Docker's default soft limit of 1024 doesn't cap it at about 1,000
-  connections; the startup log's `open files limit` line shows the result. To go higher, raise the hard limit
-  (`ulimits` in compose, or the container runtime's default).
+- **Open files.** Each connection uses a file descriptor. At startup the service raises its soft open-files limit to the
+  hard limit, so Docker's default soft limit of 1024 doesn't cap it at about 1,000 connections. The startup log's
+  `open files limit` line shows the result. To go higher, raise the hard limit (`ulimits` in compose, or the container
+  runtime's default).
 - **Clients.** A client has 10 seconds to send a request's headers, and a kept-alive connection waiting for its next
   request is closed after the same 10 seconds. Reading a request's body has no time limit: the ingress or proxy in front
   reads the body before passing the request on, and drops a client that sends it too slowly.
@@ -94,8 +102,6 @@ its management port and change its filter there ([Observability](observability.m
   5. OpenFGA calls aren't retried: a failed call fails the request, and a job retries through the queue.
 - **Long statements.** A statement that's long by design, such as a backfill run as a job, raises its own limit inside
   its transaction (`SET LOCAL statement_timeout = '10min'`) instead of loosening the default for every request.
-
-What the endpoints check is in [Observability](observability.md#health).
 
 ## Metrics
 

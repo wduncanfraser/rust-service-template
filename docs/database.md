@@ -1,6 +1,7 @@
 # Database
 
-The schema is managed with migrations, and sqlx checks every query against it when the code compiles.
+The schema is managed with migrations, and sqlx checks every query against it when the code compiles. This doc
+covers both, how to change the schema without downtime, and how to size the connection pool.
 
 ## Migrations
 
