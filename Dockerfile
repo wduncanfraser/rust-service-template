@@ -5,7 +5,7 @@
 # Base stage: the toolchain and cargo-chef, shared by `planner` and `build`. The Debian release (trixie) matches
 # the runtime image's glibc. rust-toolchain.toml selects the compiler: when it's ahead of this image, rustup
 # installs it here, once. cargo-chef's version is pinned in tools/Cargo.toml (updated by Dependabot).
-FROM rust:1.100.1-slim-trixie AS chef
+FROM rust:1.101.0-slim-trixie AS chef
 WORKDIR /src
 COPY rust-toolchain.toml ./
 COPY tools/Cargo.toml tools/
