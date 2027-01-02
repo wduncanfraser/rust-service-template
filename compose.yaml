@@ -138,7 +138,7 @@ services:
 
   # Run by contracts/lint.sh and contracts/build.sh; pinned here so Dependabot updates it. `up` never starts it.
   redocly:
-    image: redocly/cli:2.98.0
+    image: redocly/cli:2.99.0
     profiles: [tools]
 
 volumes:
